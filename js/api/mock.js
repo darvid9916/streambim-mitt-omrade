@@ -1,0 +1,122 @@
+// Demoläge: en låtsas-StreamBIM i webbläsaren som svarar på samma JSON:API-adresser som config/api.json.
+// Hela kedjan (adapter → mapper → UI) körs alltså även i demo. Ändringar sparas bara i minnet.
+//
+// OBS: relationsnamnen nedan (general-access-groups m.fl.) är PÅHITTADE för demon. StreamBIM:s riktiga namn
+// tas fram med fliken Diagnostik och läggs i config/api.json → permissionFields.
+// Alla personer och e-postadresser är påhittade (example.com), eftersom GitHub Pages är publikt.
+
+const PROJECT = '5364';
+const BASE = `/pgw/project-${PROJECT}/api/v1/v2`;
+
+const GROUPS = [
+  ['1', '@Project'], ['2', '@Sweco BIM-samordning'], ['3', '@Byggherre'], ['4', '@Platsledning'],
+  ['5', '@EL - Elbolaget'], ['6', '@VE - Ventab'], ['7', '@Besiktning'],
+];
+const PEOPLE = [
+  ['admin@example.com', 'Alva Admin', 20, ['1', '2']],
+  ['bim@example.com', 'Bo Samordnare', 15, ['1', '2']],
+  ['bestallare@example.com', 'Cecilia Byggherre', 10, ['1', '3']],
+  ['platschef@example.com', 'David Platschef', 10, ['1', '4']],
+  ['arbetsledare@example.com', 'Eva Arbetsledare', 10, ['1', '4']],
+  ['el1@example.com', 'Filip Elektriker', 10, ['1', '5']],
+  ['el2@example.com', 'Greta Elektriker', 10, ['1', '5']],
+  ['vent@example.com', 'Hugo Ventilation', 10, ['1', '6']],
+  ['besiktning@example.com', 'Ida Besiktning', 10, ['1', '7']],
+];
+const STATUSES = [['2000', 'Ny'], ['2001', 'Pågående'], ['2002', 'Klar'], ['2003', 'Stängd']];
+
+// [id, namn, beskrivning, förvald ansvarig, behörigheter, antal ärenden]
+const WORKFLOWS = [
+  ['9001', 'Avvikelser', 'Avvikelser på plats', ['g', '4'], {
+    general: ['1'], assign: ['2', '4'], assignee: ['4', '5', '6'], comment: ['1'], done: ['4', '5', '6'], close: ['2', '4'], edit: ['u:bim@example.com'],
+  }, 137],
+  ['9002', 'Egenkontroll EL', 'Egenkontroller för elentreprenaden', ['g', '5'], {
+    general: ['4', '5'], assign: ['4'], assignee: ['5'], comment: ['2', '4', '5'], done: ['5'], close: ['4'], edit: ['2'],
+  }, 64],
+  ['9003', 'Frågor till projektering (RFI)', 'Frågor från produktion till projektörer', ['g', '2'], {
+    general: ['2', '3', '4', '5', '6'], assign: ['2'], assignee: ['2', '3'], comment: ['2', '3', '4', '5', '6'], done: ['2'], close: ['2'], edit: ['2'],
+  }, 212],
+  ['9004', 'Skyddsronder', 'Arbetsmiljö, skyddsronder', ['g', '4'], {
+    general: ['4'], assign: ['4'], assignee: ['4', '5', '6'], comment: ['4', '5', '6'], done: [], close: ['4'], edit: ['4'],
+  }, 18],
+  ['9005', 'Besiktningsanmärkningar', 'Anmärkningar från slutbesiktning', ['g', '7'], {
+    general: ['3', '7'], assign: ['7'], assignee: ['5', '6'], comment: ['3', '4', '7'], done: ['5', '6'], close: ['7'], edit: ['2', 'u:besiktning@example.com'],
+  }, 0],
+];
+const FIELD = { general: 'general-access', assign: 'assign', assignee: 'assignee', comment: 'comment', done: 'done', close: 'close', edit: 'editors' };
+
+function buildDb() {
+  const ref = (p) => (p.startsWith('u:') ? { type: 'users', id: p.slice(2) } : { type: 'groups', id: p });
+  const workflows = WORKFLOWS.map(([id, name, description, [k, a], perms]) => {
+    const relationships = {
+      project: { data: { type: 'projects', id: PROJECT } },
+      'assigned-to-group': { data: k === 'g' ? { type: 'groups', id: a } : null },
+      'assigned-to-user': { data: k === 'u' ? { type: 'users', id: a } : null },
+    };
+    for (const [perm, list] of Object.entries(perms)) {
+      const groups = list.filter((p) => !p.startsWith('u:')), users = list.filter((p) => p.startsWith('u:'));
+      relationships[`${FIELD[perm]}-groups`] = { data: groups.map(ref) };
+      relationships[`${FIELD[perm]}-users`] = { data: users.map(ref) };
+    }
+    return { type: 'workflows', id, attributes: { name, description, 'workflow-type': 'workflow', title: '' }, relationships };
+  });
+  const topics = [];
+  let n = 1;
+  for (const [wfId, , , , , count] of WORKFLOWS) {
+    for (let i = 0; i < count; i++) {
+      const status = STATUSES[(i * 7 + Number(wfId)) % (i % 5 === 0 ? 4 : 3)][0];
+      topics.push({ type: 'topics', id: String(n++), attributes: { title: `Ärende ${i + 1}` },
+        relationships: { workflow: { data: { type: 'workflows', id: wfId } }, status: { data: { type: 'topic-statuses', id: status } } } });
+    }
+  }
+  return { workflows, topics };
+}
+
+export function mockTransport({ role = 'admin', latency = 120 } = {}) {
+  const db = buildDb();
+  const me = role === 'admin' ? 'admin@example.com' : 'platschef@example.com';
+  const wait = () => new Promise((r) => setTimeout(r, latency * (0.5 + Math.random())));
+  const page = (list, q) => {
+    const skip = Number(q.get('page[skip]') ?? 0), limit = Number(q.get('page[limit]') ?? 100);
+    return { data: list.slice(skip, skip + limit) };
+  };
+  const userRes = ([email, name, level]) => ({ type: 'users', id: email, attributes: { email, 'full-name': name, 'privilege-level': level } });
+
+  async function request({ url, method = 'GET', body }) {
+    await wait();
+    const u = new URL(url, 'https://mock.invalid');
+    const path = decodeURIComponent(u.pathname), q = u.searchParams;
+    if (!path.startsWith(BASE)) throw new Error(`404 ${path}`);
+    const rest = path.slice(BASE.length);
+    let m;
+    if (rest === '/workflows' && method === 'GET') return page(db.workflows, q);
+    if ((m = rest.match(/^\/workflows\/([^/]+)$/))) {
+      const wf = db.workflows.find((w) => w.id === m[1]);
+      if (!wf) throw new Error('404 workflow');
+      if (method === 'GET') return { data: structuredClone(wf) };
+      if (method === 'PATCH') {
+        for (const [k, v] of Object.entries(body?.data?.relationships ?? {})) wf.relationships[k] = structuredClone(v);
+        return { data: structuredClone(wf) };
+      }
+    }
+    if (rest === '/groups') return page(GROUPS.map(([id, name]) => ({ type: 'groups', id, attributes: { name } })), q);
+    if (rest === '/users') {
+      const ids = JSON.parse(q.get('filter[groups]') ?? '[]');
+      return page(PEOPLE.filter((p) => !ids.length || p[3].some((g) => ids.includes(g))).map(userRes), q);
+    }
+    if ((m = rest.match(/^\/project-members\/(.+)$/))) {
+      const email = m[1].slice(PROJECT.length + 1);
+      const p = PEOPLE.find((x) => x[0] === email);
+      if (!p) throw new Error('404 member');
+      return { data: { type: 'project-members', id: m[1], attributes: { 'privilege-level': p[2], 'given-name': p[1] } } };
+    }
+    if (rest === '/topic-statuses') return { data: STATUSES.map(([id, name]) => ({ type: 'topic-statuses', id, attributes: { name } })) };
+    if (rest === '/topics') {
+      const wf = q.get('filter[workflow]');
+      return page(db.topics.filter((t) => !wf || t.relationships.workflow.data.id === wf), q);
+    }
+    throw new Error(`404 ${method} ${rest}`);
+  }
+
+  return { mode: 'demo', request, projectId: async () => PROJECT, email: async () => me };
+}

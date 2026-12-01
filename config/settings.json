@@ -1,38 +1,14 @@
 {
-  "_info": "Egenskapsnamn som widgeten söker på. Måste stämma med BIM-manualen och IDS-filen.",
-  "defaultLanguage": "sv",
-  "properties": {
-    "pset": "Platsdata",
-    "contractor": "Entreprenor",
-    "zone": "Zon",
-    "buildingPart": "Byggdel",
-    "floor": "",
-    "room": ""
+  "_info": "Inställningar för Arbetsflöde-admin. Skrivning är avstängd tills PATCH av arbetsflöden är verifierad i Test 1, Sweco. Även när den slås på skriver widgeten bara i projekten under allowedProjectIds, och bara efter bekräftelse.",
+  "name": "Arbetsflöde-admin",
+  "version": "2026.12.01",
+  "editMinLevel": 20,
+  "write": {
+    "enabled": false,
+    "allowedProjectIds": ["5364"],
+    "method": "PATCH",
+    "contentType": "application/vnd.api+json"
   },
-  "status": {
-    "pset": "Egenkontroll",
-    "key": "Status",
-    "doneValues": [
-      "Klar",
-      "OK",
-      "Godkänd",
-      "Ja",
-      "Done"
-    ],
-    "colors": {
-      "done": "4abb32",
-      "todo": "e8a317",
-      "missing": "9a9a9a"
-    }
-  },
-  "search": {
-    "equalsOperator": "=",
-    "maxObjects": 1000
-  },
-  "followSpaces": true,
-  "issueHint": {
-    "sv": "Objektet är markerat. Öppna StreamBIMs Ärenden-knapp i verktygsfältet och välj \"Nytt ärende\" – det markerade objektet följer med.",
-    "en": "The object is selected. Open StreamBIM's Issues button in the toolbar and choose \"New issue\" – the selected object is attached."
-  },
-  "debug": true
+  "testProject": { "id": "5364", "name": "Test 1, Sweco" },
+  "logMax": 2000
 }

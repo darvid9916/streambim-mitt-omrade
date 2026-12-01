@@ -4,67 +4,52 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <title>Mitt område – StreamBIM</title>
-  <link rel="stylesheet" href="styles.css?v=20261127b">
+  <title>Arbetsflöde-admin – StreamBIM</title>
+  <link rel="stylesheet" href="css/app.css?v=2026.12.01">
 </head>
 <body>
-  <main id="app">
-    <header class="head">
-      <div>
-        <h1 data-i18n="title">Mitt område</h1>
-        <p id="who" class="muted" data-i18n="connecting">Ansluter till StreamBIM…</p>
-      </div>
-      <span id="ver" class="muted small">v20261127b</span>
-      <span id="mockBadge" class="badge" hidden>DEMO</span>
-    </header>
+  <header class="top">
+    <div class="brand">
+      <h1>Arbetsflöde-admin</h1>
+      <p id="who" class="muted small">Ansluter till StreamBIM…</p>
+    </div>
+    <div class="badges">
+      <span id="roleBadge" class="badge" hidden></span>
+      <span id="demoBadge" class="badge demo" hidden>DEMO</span>
+      <span id="ver" class="muted small"></span>
+      <button id="expandBtn" class="ghost" type="button" hidden>Helskärm</button>
+    </div>
+  </header>
 
-    <section class="card" id="areaCard" hidden>
-      <div class="row">
-        <label><span data-i18n="contractor">Entreprenör</span>
-          <select id="contractorSel"></select>
-        </label>
-      </div>
-      <div class="row two">
-        <label><span data-i18n="floor">Våning</span>
-          <select id="floorSel"></select>
-        </label>
-        <label><span data-i18n="zone">Zon</span>
-          <select id="zoneSel"></select>
-        </label>
-      </div>
-      <p id="planNote" class="muted small"></p>
-      <div class="row buttons">
-        <button id="mineBtn" class="primary" data-i18n="onlyMine">Bara mina</button>
-        <button id="statusBtn" data-i18n="showStatus">Visa status</button>
-        <button id="resetBtn" class="ghost" data-i18n="reset">Återställ</button>
-      </div>
-      <label class="check"><input type="checkbox" id="followChk"> <span data-i18n="follow">Följ med när jag går in i ett rum</span></label>
-    </section>
+  <nav class="tabs" role="tablist">
+    <button type="button" role="tab" data-tab="overview" aria-selected="true">Överblick</button>
+    <button type="button" role="tab" data-tab="matrix" aria-selected="false">Behörigheter</button>
+    <button type="button" role="tab" data-tab="groups" aria-selected="false">Grupper</button>
+    <button type="button" role="tab" data-tab="log" aria-selected="false">Logg</button>
+    <button type="button" role="tab" data-tab="diag" aria-selected="false">Diagnostik</button>
+  </nav>
 
-    <section class="card issue" id="issueCard" hidden>
-      <strong id="issueTitle"></strong>
-      <p id="issueHint" class="small"></p>
-      <div class="row buttons">
-        <button id="copyGuidBtn" data-i18n="copyGuid">Kopiera GUID</button>
-        <button id="closeIssueBtn" class="ghost" data-i18n="close">Stäng</button>
-      </div>
-    </section>
+  <div id="notice" class="notice" hidden></div>
+  <p id="error" class="error" hidden></p>
 
-    <section class="card" id="resultCard" hidden>
-      <div class="summary">
-        <strong id="countTxt"></strong>
-        <span id="roomTxt" class="muted small"></span>
-      </div>
-      <div id="legend" class="legend"></div>
-      <ul id="list" class="list"></ul>
-    </section>
-
-
-    <p id="error" class="error" hidden></p>
+  <main>
+    <section id="tab-overview"></section>
+    <section id="tab-matrix" hidden></section>
+    <section id="tab-groups" hidden></section>
+    <section id="tab-log" hidden></section>
+    <section id="tab-diag" hidden></section>
   </main>
 
-  <script src="lib/streambim-widget-api.min.js?v=20261127b"></script>
-  <script src="mock.js?v=20261127b"></script>
-  <script src="app.js?v=20261127b"></script>
+  <div id="draftBar" class="draftbar" hidden>
+    <span id="draftTxt"></span>
+    <span class="grow"></span>
+    <button id="discardBtn" class="ghost" type="button">Ångra alla</button>
+    <button id="reviewBtn" class="primary" type="button">Granska och spara</button>
+  </div>
+
+  <dialog id="reviewDlg"></dialog>
+
+  <script src="lib/streambim-widget-api.min.js"></script>
+  <script type="module" src="js/app.js?v=2026.12.01"></script>
 </body>
 </html>

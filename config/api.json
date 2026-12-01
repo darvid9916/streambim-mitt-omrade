@@ -1,0 +1,31 @@
+{
+  "_info": "Endpoints mot StreamBIM:s REST-API (JSON:API), anropas via StreamBIM.API.makeApiRequest med användarens inloggning. {base} = första basePaths som svarar. Sökvägarna kommer från n8n-nodes-streambim och widget-API:ts README, inte från officiell dokumentation. Bekräfta dem med fliken Diagnostik i Test 1, Sweco.",
+  "basePaths": [
+    "/pgw/project-{projectId}/api/v1/v2",
+    "/project-{projectId}/api/v1/v2"
+  ],
+  "endpoints": {
+    "workflows": "{base}/workflows?filter[accessible]=true&page[limit]=500&page[skip]=0",
+    "workflow": "{base}/workflows/{id}",
+    "groups": "{base}/groups?page[limit]=500&page[skip]=0",
+    "groupUsers": "{base}/users?filter[groups]={groupIds}&page[limit]=500&page[skip]=0",
+    "member": "{base}/project-members/{memberId}",
+    "topicStatuses": "{base}/topic-statuses?page[limit]=500&page[skip]=0",
+    "topics": "{base}/topics?filter[workflow]={id}&page[limit]={limit}&page[skip]={skip}"
+  },
+  "fetchEachWorkflow": true,
+  "topics": {
+    "pageSize": 500,
+    "maxPerWorkflow": 5000
+  },
+  "_permissionFields": "Relationsfält i ett arbetsflöde som håller varje behörighet. Tom lista = okänt: widgeten föreslår ett fält utifrån namnet och märker behörigheten som overifierad. Fyll i efter Diagnostik i Test 1.",
+  "permissionFields": {
+    "general": [],
+    "assign": [],
+    "assignee": [],
+    "comment": [],
+    "done": [],
+    "close": [],
+    "edit": []
+  }
+}
