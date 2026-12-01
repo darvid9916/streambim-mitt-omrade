@@ -174,7 +174,7 @@ function renderOverview() {
     h('div', { class: 'scroll' }, h('table', { class: 'grid' },
       h('thead', null, h('tr', null, h('th', null, 'Arbetsflöde'), h('th', null, 'Förvald ansvarig'), h('th', { class: 'num' }, 'Ärenden'), h('th', null, 'Ärenden per status'), h('th', null, 'Kopplade grupper och användare'))),
       h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: 5, class: 'muted' }, 'Inga arbetsflöden.'))))),
-    h('p', { class: 'muted small' }, 'StreamBIM:s arbetsflöden har inga egna steg. Ärendestatus (t.ex. Ny, Pågående, Klar) är gemensam för projektet, och behörigheterna gäller hela flödet. Klicka på ett flöde eller en grupp för att se behörigheterna.'),
+    h('p', { class: 'muted small' }, 'StreamBIM:s arbetsflöden har inga egna steg. Ärendestatus (Öppen, Klar, Stängd, Inte relevant) är gemensam för projektet, och behörigheterna gäller hela flödet. Klicka på ett flöde eller en grupp för att se behörigheterna.'),
   );
 }
 

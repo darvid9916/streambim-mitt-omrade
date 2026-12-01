@@ -122,8 +122,8 @@ export function createApi(transport, apiCfg, settings) {
   function canWrite() {
     if (transport.mode === 'demo') return { ok: true, reason: 'Demoläge: ändringarna sparas bara i webbläsaren.' };
     const w = settings.write ?? {};
-    if (!w.enabled) return { ok: false, reason: 'Skrivning till StreamBIM är avstängd (config/settings.json → write.enabled). Den slås på först när PATCH är verifierad i Test 1, Sweco.' };
-    if (!(w.allowedProjectIds ?? []).includes(String(projectId))) return { ok: false, reason: `Projekt ${projectId} finns inte i write.allowedProjectIds. Widgeten skriver bara i godkända testprojekt.` };
+    if (!w.enabled) return { ok: false, reason: 'Att spara direkt till StreamBIM är inte påslaget ännu: det provas först i Test 1, Sweco. Exportera utkastet och gör ändringarna i StreamBIM under arbetsflödets inställningar.' };
+    if (!(w.allowedProjectIds ?? []).includes(String(projectId))) return { ok: false, reason: 'Att spara direkt till StreamBIM är bara påslaget i godkända projekt, och det här är inte ett av dem. Exportera utkastet och gör ändringarna i StreamBIM under arbetsflödets inställningar.' };
     const unverified = PERM_KEYS.filter((p) => !mapping?.verified[p]);
     if (unverified.length) return { ok: false, reason: `Fälten för ${unverified.join(', ')} är inte verifierade. Fyll i permissionFields i config/api.json.` };
     return { ok: true, reason: '' };
@@ -171,13 +171,23 @@ export function createApi(transport, apiCfg, settings) {
     if (!b) return report;
     const f = (name, vars) => fill(apiCfg.endpoints[name], vars, b);
     const list = J.rows(await get(f('workflows')).catch(() => null));
-    if (list[0]) {
-      const one = await step('Ett arbetsflöde (alla fält)', f('workflow', { id: list[0].id }));
-      report.fields = J.detectFields(J.rows(one)[0] ?? list[0]);
-      await step('Ärenden i det arbetsflödet', f('topics', { id: list[0].id, limit: 5, skip: 0 }));
+    // Översikt utan id:n och e-post: hur många och vilka typer varje behörighetsfält håller, per arbetsflöde.
+    const filled = (r) => Object.values(r.relationships ?? {}).reduce((n, v) => n + (Array.isArray(v?.data) ? v.data.length : 0), 0);
+    report.workflows = list.map((r) => ({
+      id: String(r.id), name: J.attr(r, 'name') ?? '', title: J.attr(r, 'title') ?? '', forCreation: r.attributes?.['for-creation'] ?? null,
+      fields: Object.fromEntries(Object.entries(r.relationships ?? {}).filter(([, v]) => Array.isArray(v?.data) && v.data.length)
+        .map(([k, v]) => [k, { count: v.data.length, types: [...new Set(v.data.map((d) => d.type))] }])),
+    }));
+    const richest = [...list].sort((a, b) => filled(b) - filled(a))[0];
+    if (richest) {
+      const one = await step('Arbetsflödet med flest ifyllda behörigheter (alla fält)', f('workflow', { id: richest.id }));
+      report.fields = J.detectFields(J.rows(one)[0] ?? richest);
+      await step('Ärenden i det arbetsflödet', f('topics', { id: richest.id, limit: 5, skip: 0 }));
     }
+    await step('Ärenden utan filter (meta)', `${b}/topics?page[limit]=1&page[skip]=0`);
     const groups = await step('Grupper', f('groups'));
-    const g0 = J.rows(groups)[0];
+    const members = (g) => (Array.isArray(g.relationships?.['group-members']?.data) ? g.relationships['group-members'].data.length : 0);
+    const g0 = [...J.rows(groups)].sort((x, y) => members(y) - members(x))[0];
     if (g0) await step(`Användare i grupp ${J.attr(g0, 'name') ?? g0.id}`, f('groupUsers', { groupIds: JSON.stringify([String(g0.id)]) }));
     await step('Min roll (project-member)', f('member', { memberId: `${pid}-${mail}` }));
     await step('Ärendestatusar', f('topicStatuses'));

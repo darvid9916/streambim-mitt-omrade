@@ -19,6 +19,33 @@ assert.equal(suggest('close-groups'), 'close');
 assert.equal(suggest('editors'), 'edit');
 assert.equal(suggest('general-access-groups'), 'general');
 assert.equal(suggest('priority'), null);
+// Fälten som StreamBIM faktiskt har (Diagnostik i Test 1)
+assert.equal(suggest('general-access'), 'general');
+assert.equal(suggest('can-edit-assigned-to-and-due-date'), 'assign');
+assert.equal(suggest('can-be-assigned'), 'assignee');
+assert.equal(suggest('can-comment'), 'comment');
+assert.equal(suggest('can-close'), 'close');
+assert.equal(suggest('can-set-priority'), 'priority');
+assert.equal(suggest('can-set-cost'), 'cost');
+for (const f of ['attachments', 'labels', 'topic-classifications', 'creation-author']) assert.equal(suggest(f), null, f);
+
+// Riktigt format: ett fält med både grupper och användare, och en användare två gånger i editors
+const real = {
+  type: 'workflows', id: '1057', attributes: { name: '', title: '' },
+  relationships: {
+    'general-access': { data: [] }, 'can-close': { data: [{ type: 'groups', id: '8' }] },
+    editors: { data: [{ type: 'users', id: 'a@x.se' }, { type: 'users', id: 'a@x.se' }] },
+  },
+};
+const realMap = resolveMapping(real, apiCfg.permissionFields);
+assert.ok(Object.values(realMap.verified).every(Boolean), 'alla fält är ifyllda i config/api.json');
+const realWf = mapWorkflow(real, realMap);
+assert.equal(realWf.name, 'Namnlöst arbetsflöde (1057)');
+assert.deepEqual(realWf.permissions.edit, ['u:a@x.se'], 'dubbletter räknas en gång');
+const realBody = patchBody(real, realWf, { ...realWf.permissions, edit: ['g:8', 'u:a@x.se'], general: ['g:8', 'u:b@x.se'] }, realMap);
+assert.deepEqual(realBody.data.relationships.editors.data, [{ type: 'groups', id: '8' }, { type: 'users', id: 'a@x.se' }], 'grupp och användare i samma fält');
+assert.deepEqual(realBody.data.relationships['general-access'].data, [{ type: 'groups', id: '8' }, { type: 'users', id: 'b@x.se' }]);
+assert.deepEqual(Object.keys(realBody.data.relationships).sort(), ['editors', 'general-access']);
 
 // Mappning och PATCH-kropp
 const r = {
@@ -56,7 +83,7 @@ assert.equal(info.projectId, '5364');
 assert.equal(await api.myLevel(), 20);
 const { workflows, mapping: m2 } = await api.loadWorkflows();
 assert.equal(workflows.length, 5);
-assert.deepEqual(m2.fields.edit, ['editors-groups', 'editors-users']);
+assert.deepEqual(m2.fields.edit, ['editors']);
 const avv = workflows.find((w) => w.name === 'Avvikelser');
 assert.deepEqual(avv.permissions.edit, ['u:bim@example.com']);
 const { groups, users } = await api.loadGroups();
@@ -78,22 +105,27 @@ assert.deepEqual(saved.workflow.permissions.close, ['g:2']);
 const live = { ...mockTransport({ latency: 0 }), mode: 'live' };
 const liveApi = createApi(live, apiCfg, settings);
 await liveApi.init(); await liveApi.loadWorkflows();
-assert.match(liveApi.canWrite().reason, /avstängd/, 'avstängd som standard');
+assert.match(liveApi.canWrite().reason, /inte påslaget/, 'avstängd som standard');
 const on = { ...settings, write: { ...settings.write, enabled: true } };
 const otherProject = createApi({ ...live, projectId: async () => '9999' }, apiCfg, on);
 await otherProject.init().catch(() => {}); // mock har bara 5364: init misslyckas, men spärren ska ändå gälla
-assert.match(otherProject.canWrite().reason, /allowedProjectIds/);
-const testProject = createApi(live, apiCfg, on);
+assert.match(otherProject.canWrite().reason, /godkända projekt/);
+const unknownFields = { ...apiCfg, permissionFields: {} };
+const testProject = createApi(live, unknownFields, on);
 await testProject.init(); await testProject.loadWorkflows();
 assert.match(testProject.canWrite().reason, /inte verifierade/, 'gissade fält räcker inte för att skriva');
 await assert.rejects(testProject.save('9001', {}), /inte verifierade/);
-const verifiedCfg = { ...apiCfg, permissionFields: Object.fromEntries(Object.entries(m2.fields)) };
-const ready = createApi(live, verifiedCfg, on);
+const ready = createApi(live, apiCfg, on);
 await ready.init(); await ready.loadWorkflows();
 assert.equal(ready.canWrite().ok, true, 'testprojekt + påslaget + verifierade fält');
 
 // Diagnostik läser bara
 const report = await api.probe();
-assert.ok(report.steps.every((s) => s.ok || s.name.includes('/project-')), JSON.stringify(report.steps.filter((s) => !s.ok)));
-assert.ok(report.fields.some((f) => f.field === 'close-groups' && f.suggested === 'close'));
+assert.ok(report.steps.every((s) => s.ok || s.name.includes('/pgw/')), JSON.stringify(report.steps.filter((s) => !s.ok)));
+assert.equal(report.base, '/project-5364/api/v1/v2');
+assert.equal(report.workflows.length, 5);
+assert.deepEqual(report.workflows.find((w) => w.id === '9001').fields.editors, { count: 1, types: ['users'] });
+assert.ok(!JSON.stringify(report.workflows).includes('@example.com'), 'översikten innehåller inga e-postadresser');
+assert.ok(report.steps.some((s) => s.name.includes('@Project')), 'gruppen med flest medlemmar provas');
+assert.ok(report.fields.some((f) => f.field === 'can-close' && f.suggested === 'close'));
 console.log('api: ok');

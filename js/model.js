@@ -6,15 +6,17 @@
 // Principal:   'g:<grupp-id>' eller 'u:<e-post>'. StreamBIM kan ge rättigheter både till grupper och enskilda användare.
 // Utkast:      { [workflowId]: { [perm]: principalKey[] } }, bara de behörigheter som ändrats, med det önskade läget.
 
-// StreamBIM:s behörigheter per arbetsflöde (guide.streambim.com, "Creating workflows - step by step").
+// StreamBIM:s behörigheter per arbetsflöde, som de finns i API:t (Diagnostik i Test 1, Sweco, 2026-12-01).
 // StreamBIM skiljer inte på se/skapa/redigera: de ingår alla i "Allmän åtkomst". Behörigheter gäller hela flödet, inte ett steg.
+// Det finns ingen separat lista för "sätta som klar" i API:t, men däremot för prioritet och kostnad.
 export const PERMS = [
   { key: 'general', short: 'Allm', label: 'Allmän åtkomst', help: 'Se, skapa och redigera ärenden (titel, beskrivning, position, etiketter)' },
-  { key: 'assign', short: 'Tilld', label: 'Tilldela', help: 'Sätta och ändra ansvarig och tidsfrist' },
+  { key: 'assign', short: 'Tilld', label: 'Tilldela', help: 'Ändra ansvarig och tidsfrist' },
   { key: 'assignee', short: 'Ansv', label: 'Kan bli ansvarig', help: 'Kan väljas som ansvarig. Ger läsrätt till flödets ärenden' },
   { key: 'comment', short: 'Komm', label: 'Kommentera', help: 'Kommentera ärenden. Ger läsrätt till flödets ärenden' },
-  { key: 'done', short: 'Klar', label: 'Godkänna (klar)', help: 'Markera ärenden som klara' },
-  { key: 'close', short: 'Stäng', label: 'Stänga', help: 'Stänga ärenden. Ger inte rätt att markera som klar' },
+  { key: 'close', short: 'Stäng', label: 'Stänga', help: 'Stänga ärenden' },
+  { key: 'priority', short: 'Prio', label: 'Sätta prioritet', help: 'Ändra ärendens prioritet' },
+  { key: 'cost', short: 'Kost', label: 'Sätta kostnad', help: 'Ändra ärendens kostnad' },
   { key: 'edit', short: 'Red', label: 'Redigera flödet', help: 'Ändra arbetsflödets mall och behörigheter' },
 ];
 export const PERM_KEYS = PERMS.map((p) => p.key);

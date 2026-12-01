@@ -1,12 +1,12 @@
 // Demoläge: en låtsas-StreamBIM i webbläsaren som svarar på samma JSON:API-adresser som config/api.json.
 // Hela kedjan (adapter → mapper → UI) körs alltså även i demo. Ändringar sparas bara i minnet.
 //
-// OBS: relationsnamnen nedan (general-access-groups m.fl.) är PÅHITTADE för demon. StreamBIM:s riktiga namn
-// tas fram med fliken Diagnostik och läggs i config/api.json → permissionFields.
+// Relationsnamnen (general-access, can-close m.fl.) och sökvägen är desamma som i StreamBIM (Diagnostik i Test 1).
+// Ett fält håller både grupper och användare.
 // Alla personer och e-postadresser är påhittade (example.com), eftersom GitHub Pages är publikt.
 
 const PROJECT = '5364';
-const BASE = `/pgw/project-${PROJECT}/api/v1/v2`;
+const BASE = `/project-${PROJECT}/api/v1/v2`;
 
 const GROUPS = [
   ['1', '@Project'], ['2', '@Sweco BIM-samordning'], ['3', '@Byggherre'], ['4', '@Platsledning'],
@@ -23,27 +23,30 @@ const PEOPLE = [
   ['vent@example.com', 'Hugo Ventilation', 10, ['1', '6']],
   ['besiktning@example.com', 'Ida Besiktning', 10, ['1', '7']],
 ];
-const STATUSES = [['2000', 'Ny'], ['2001', 'Pågående'], ['2002', 'Klar'], ['2003', 'Stängd']];
+const STATUSES = [['2000', 'open'], ['2001', 'done'], ['2002', 'closed'], ['2003', 'not-relevant']];
 
 // [id, namn, beskrivning, förvald ansvarig, behörigheter, antal ärenden]
 const WORKFLOWS = [
   ['9001', 'Avvikelser', 'Avvikelser på plats', ['g', '4'], {
-    general: ['1'], assign: ['2', '4'], assignee: ['4', '5', '6'], comment: ['1'], done: ['4', '5', '6'], close: ['2', '4'], edit: ['u:bim@example.com'],
+    general: ['1'], assign: ['2', '4'], assignee: ['4', '5', '6'], comment: ['1'], close: ['2', '4'], priority: ['2', '4'], cost: ['4'], edit: ['u:bim@example.com'],
   }, 137],
   ['9002', 'Egenkontroll EL', 'Egenkontroller för elentreprenaden', ['g', '5'], {
-    general: ['4', '5'], assign: ['4'], assignee: ['5'], comment: ['2', '4', '5'], done: ['5'], close: ['4'], edit: ['2'],
+    general: ['4', '5'], assign: ['4'], assignee: ['5'], comment: ['2', '4', '5'], close: ['4'], priority: ['4'], cost: [], edit: ['2'],
   }, 64],
   ['9003', 'Frågor till projektering (RFI)', 'Frågor från produktion till projektörer', ['g', '2'], {
-    general: ['2', '3', '4', '5', '6'], assign: ['2'], assignee: ['2', '3'], comment: ['2', '3', '4', '5', '6'], done: ['2'], close: ['2'], edit: ['2'],
+    general: ['2', '3', '4', '5', '6'], assign: ['2'], assignee: ['2', '3'], comment: ['2', '3', '4', '5', '6'], close: ['2'], priority: ['2'], cost: [], edit: ['2'],
   }, 212],
   ['9004', 'Skyddsronder', 'Arbetsmiljö, skyddsronder', ['g', '4'], {
-    general: ['4'], assign: ['4'], assignee: ['4', '5', '6'], comment: ['4', '5', '6'], done: [], close: ['4'], edit: ['4'],
+    general: ['4'], assign: ['4'], assignee: ['4', '5', '6'], comment: ['4', '5', '6'], close: ['4'], priority: ['4'], cost: [], edit: ['4'],
   }, 18],
   ['9005', 'Besiktningsanmärkningar', 'Anmärkningar från slutbesiktning', ['g', '7'], {
-    general: ['3', '7'], assign: ['7'], assignee: ['5', '6'], comment: ['3', '4', '7'], done: ['5', '6'], close: ['7'], edit: ['2', 'u:besiktning@example.com'],
+    general: ['3', '7'], assign: ['7'], assignee: ['5', '6'], comment: ['3', '4', '7'], close: ['7'], priority: ['7'], cost: ['3'], edit: ['2', 'u:besiktning@example.com'],
   }, 0],
 ];
-const FIELD = { general: 'general-access', assign: 'assign', assignee: 'assignee', comment: 'comment', done: 'done', close: 'close', edit: 'editors' };
+const FIELD = {
+  general: 'general-access', assign: 'can-edit-assigned-to-and-due-date', assignee: 'can-be-assigned', comment: 'can-comment',
+  close: 'can-close', priority: 'can-set-priority', cost: 'can-set-cost', edit: 'editors',
+};
 
 function buildDb() {
   const ref = (p) => (p.startsWith('u:') ? { type: 'users', id: p.slice(2) } : { type: 'groups', id: p });
@@ -53,12 +56,10 @@ function buildDb() {
       'assigned-to-group': { data: k === 'g' ? { type: 'groups', id: a } : null },
       'assigned-to-user': { data: k === 'u' ? { type: 'users', id: a } : null },
     };
-    for (const [perm, list] of Object.entries(perms)) {
-      const groups = list.filter((p) => !p.startsWith('u:')), users = list.filter((p) => p.startsWith('u:'));
-      relationships[`${FIELD[perm]}-groups`] = { data: groups.map(ref) };
-      relationships[`${FIELD[perm]}-users`] = { data: users.map(ref) };
-    }
-    return { type: 'workflows', id, attributes: { name, description, 'workflow-type': 'workflow', title: '' }, relationships };
+    for (const [perm, list] of Object.entries(perms)) relationships[FIELD[perm]] = { data: list.map(ref) };
+    relationships.labels = { data: [] };
+    relationships.priority = { data: { type: 'topic-priorities', id: '2' } };
+    return { type: 'workflows', id, attributes: { name, description, 'workflow-type': 'workflow', title: '', 'for-creation': true }, relationships };
   });
   const topics = [];
   let n = 1;
@@ -66,7 +67,7 @@ function buildDb() {
     for (let i = 0; i < count; i++) {
       const status = STATUSES[(i * 7 + Number(wfId)) % (i % 5 === 0 ? 4 : 3)][0];
       topics.push({ type: 'topics', id: String(n++), attributes: { title: `Ärende ${i + 1}` },
-        relationships: { workflow: { data: { type: 'workflows', id: wfId } }, status: { data: { type: 'topic-statuses', id: status } } } });
+        relationships: { workflow: { data: { type: 'workflows', id: wfId } }, status: { data: { type: 'statuses', id: status } } } });
     }
   }
   return { workflows, topics };
@@ -99,7 +100,8 @@ export function mockTransport({ role = 'admin', latency = 120 } = {}) {
         return { data: structuredClone(wf) };
       }
     }
-    if (rest === '/groups') return page(GROUPS.map(([id, name]) => ({ type: 'groups', id, attributes: { name } })), q);
+    if (rest === '/groups') return page(GROUPS.map(([id, name]) => ({ type: 'groups', id, attributes: { name },
+      relationships: { 'group-members': { data: PEOPLE.filter((x) => x[3].includes(id)).map((x) => ({ type: 'users', id: x[0] })) } } })), q);
     if (rest === '/users') {
       const ids = JSON.parse(q.get('filter[groups]') ?? '[]');
       return page(PEOPLE.filter((p) => !ids.length || p[3].some((g) => ids.includes(g))).map(userRes), q);
@@ -110,10 +112,11 @@ export function mockTransport({ role = 'admin', latency = 120 } = {}) {
       if (!p) throw new Error('404 member');
       return { data: { type: 'project-members', id: m[1], attributes: { 'privilege-level': p[2], 'given-name': p[1] } } };
     }
-    if (rest === '/topic-statuses') return { data: STATUSES.map(([id, name]) => ({ type: 'topic-statuses', id, attributes: { name } })) };
+    if (rest === '/topic-statuses') return { data: STATUSES.map(([id, name]) => ({ type: 'statuses', id, attributes: { name } })) };
     if (rest === '/topics') {
       const wf = q.get('filter[workflow]');
-      return page(db.topics.filter((t) => !wf || t.relationships.workflow.data.id === wf), q);
+      const list = db.topics.filter((t) => !wf || t.relationships.workflow.data.id === wf);
+      return { ...page(list, q), meta: { total: list.length } };
     }
     throw new Error(`404 ${method} ${rest}`);
   }

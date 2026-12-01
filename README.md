@@ -13,35 +13,36 @@ Widgeten är statisk (HTML och JavaScript, inget byggsteg, inga beroenden) och k
 
 ## Vad StreamBIM:s API stödjer
 
-| Behov | Stöd | Källa och status |
+Verifierat med fliken Diagnostik i Test 1, Sweco, 2026-12-01 (bara läsning):
+
+| Behov | Stöd | Status |
 |---|---|---|
-| Anropa REST-API:t som inloggad användare | ✅ `makeApiRequest({ url, method, body })` i widget-API:t | Officiell README för streambim-widget-api |
-| Lista arbetsflöden | ✅ `GET /project-{id}/api/v1/v2/workflows` | n8n-nodes-streambim, **inte verifierat i Test 1** |
-| Läsa och ändra ett arbetsflöde | ⚠️ `GET`/`PATCH /workflows/{id}` finns | n8n-nodes-streambim. **Fälten för behörigheter är odokumenterade**, se nedan |
-| Grupper | ✅ `GET /groups` | n8n-nodes-streambim, inte verifierat |
-| Användare i en grupp | ✅ `GET /users?filter[groups]=["id"]` | n8n-nodes-streambim, inte verifierat |
-| Min roll i projektet | ✅ `GET /project-members/{projekt}-{e-post}` → `privilege-level` (20 = projektadmin) | n8n-nodes-streambim, inte verifierat |
-| Ärenden per arbetsflöde och status | ✅ `GET /topics?filter[workflow]=…`, `GET /topic-statuses` | n8n-nodes-streambim, inte verifierat |
-| **Vilket fält som håller vilken behörighet** | ❌ **odokumenterat** | Måste läsas ur ett riktigt arbetsflöde (fliken Diagnostik) |
-| **`PATCH` via `makeApiRequest`** | ❓ README nämner bara GET, POST, PUT och DELETE | Verifieras i Test 1 innan skrivning slås på |
-| Steg per arbetsflöde | ❌ finns inte | StreamBIM:s arbetsflöden har inga egna steg. Status är gemensam för projektet och behörigheter gäller hela flödet |
-| Behörighet per handling: se, skapa, redigera | ⚠️ inte separat | StreamBIM har en rättighet, *Allmän åtkomst*, som omfattar se, skapa och redigera |
-| Ändra gruppmedlemskap | – | Ingår inte i widgeten, eftersom det inte efterfrågades |
-| Delad ändringslogg | ❌ ingen lämplig plats i API:t | Loggen sparas i adminens webbläsare och följer med i exporten (vald lösning) |
+| Anropa REST-API:t som inloggad användare | ✅ `makeApiRequest({ url, method, body })` | Fungerar. Sökvägen är `/project-{id}/api/v1/v2`; `/pgw/...` ger en HTML-sida |
+| Lista arbetsflöden | ✅ `GET /workflows?filter[accessible]=true` | Verifierat (11 i Test 1) |
+| Läsa ett arbetsflöde med behörigheter | ✅ `GET /workflows/{id}` | Verifierat, fälten i tabellen nedan |
+| **Ändra behörigheter** | ❓ `PATCH /workflows/{id}` | **Inte provat.** README för widget-API:t nämner bara GET, POST, PUT och DELETE. Provas i Test 1 först efter godkännande |
+| Grupper | ✅ `GET /groups` | Verifierat (11 i Test 1). Varje grupp har relationen `group-members` |
+| Användare i en grupp | ✅ `GET /users?filter[groups]=["id"]` | Anropet fungerar; ännu bara provat på en tom grupp |
+| Min roll i projektet | ✅ `GET /project-members/{projekt}-{e-post}` → `privilege-level` | Verifierat (20 = projektadmin) |
+| Ärendestatusar | ✅ `GET /topic-statuses` | Verifierat: 4 statusar med engelska namn (t.ex. `open`), visas på svenska |
+| Ärenden per arbetsflöde | ✅ `GET /topics?filter[workflow]=…` → `meta.total` | Anropet fungerar; provat på ett flöde utan ärenden |
+| Steg per arbetsflöde | ❌ finns inte | Status är gemensam för projektet och behörigheter gäller hela flödet |
+| Se, skapa, redigera var för sig | ⚠️ inte separat | Ingår alla i `general-access` |
+| **Godkänna (sätta som klar)** | ❌ **ingen egen lista i API:t** | StreamBIM:s guide nämner "Can set as done", men arbetsflödet har inget sådant fält i API:t. Visas därför inte i matrisen |
+| Delad ändringslogg | ❌ ingen lämplig plats i API:t | Loggen sparas i adminens webbläsare och följer med i exporten |
 
-Behörigheterna i StreamBIM ([Creating workflows – step by step](https://guide.streambim.com/hc/en-us/articles/115004446874)) och hur de heter i widgeten:
+Behörighetsfälten i ett arbetsflöde (`config/api.json` → `permissionFields`). Varje fält kan innehålla både grupper (`groups`) och användare (`users`):
 
-| StreamBIM | Widgeten | Kort |
+| StreamBIM-fält | Widgeten | Kort |
 |---|---|---|
-| General access | Allmän åtkomst (se, skapa, redigera) | Allm |
-| Can set assignee and deadline | Tilldela | Tilld |
-| Can be set as assignee | Kan bli ansvarig (ger läsrätt) | Ansv |
-| Can comment | Kommentera (ger läsrätt) | Komm |
-| Can set as done | Godkänna (klar) | Klar |
-| Can close | Stänga (ger inte rätt att markera klar) | Stäng |
-| The workflow can be edited by | Redigera flödet | Red |
-
-Sökvägarna kommer från [n8n-nodes-streambim](https://github.com/byggstyrning/n8n-nodes-streambim) och från [streambim-widget-api](https://github.com/streambim/streambim-widget-api), som använder prefixet `/pgw`. Båda varianterna står i `config/api.json` och widgeten använder den som svarar.
+| `general-access` | Allmän åtkomst (se, skapa, redigera) | Allm |
+| `can-edit-assigned-to-and-due-date` | Tilldela (ansvarig och tidsfrist) | Tilld |
+| `can-be-assigned` | Kan bli ansvarig | Ansv |
+| `can-comment` | Kommentera | Komm |
+| `can-close` | Stänga | Stäng |
+| `can-set-priority` | Sätta prioritet | Prio |
+| `can-set-cost` | Sätta kostnad | Kost |
+| `editors` | Redigera flödet | Red |
 
 ## Säkerhetsspärrar för skrivning
 
@@ -49,7 +50,7 @@ Widgeten skriver till StreamBIM bara när **alla** följande villkor är uppfyll
 
 1. `config/settings.json` → `write.enabled` är `true`. Standard är `false`.
 2. Projektet finns i `write.allowedProjectIds`. Bara `5364` (Test 1, Sweco) står där.
-3. Alla behörighetsfält är verifierade i `config/api.json` → `permissionFields`. Fält som widgeten gissat räcker inte.
+3. Alla behörighetsfält är verifierade i `config/api.json` → `permissionFields` (klart 2026-12-01). Fält som widgeten gissat räcker inte.
 4. Användaren är projektadmin eller högre (`editMinLevel`: 20).
 5. Användaren har granskat före/efter och kryssat i bekräftelsen.
 
@@ -81,7 +82,7 @@ Arbetsflöde  { id, name, description, type, defaultAssignee, permissions: { [be
 Grupp        { id, name, memberIds: e-post[] }
 Användare    { email, name, level }            level = privilege-level (10 användare, 15 workflows admin, 20 projektadmin …)
 Principal    'g:<grupp-id>' | 'u:<e-post>'     StreamBIM kan ge rättigheter till grupper och enskilda användare
-Behörighet   general | assign | assignee | comment | done | close | edit
+Behörighet   general | assign | assignee | comment | close | priority | cost | edit
 Utkast       { [arbetsflödes-id]: { [behörighet]: Principal[] } }   bara ändrade, med önskat läge
 Ändring      { arbetsflöde, behörighet, före, efter, tillagda, borttagna }
 Loggrad      { tid, av, projekt, arbetsflöde, behörighet, grupp/användare, ändring, resultat }

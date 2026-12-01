@@ -24,14 +24,21 @@ export function mapUser(r) {
   return { email, name: String(name || email), level: attr(r, 'privilege-level') ?? null };
 }
 
-export const mapStatus = (r) => ({ id: String(r.id), name: String(attr(r, 'name', 'title', 'label') ?? r.id) });
+// StreamBIM returnerar statusnamnen på engelska (t.ex. "open").
+const STATUS_SV = { open: 'Öppen', 'in-progress': 'Pågående', inprogress: 'Pågående', done: 'Klar', closed: 'Stängd', 'not-relevant': 'Inte relevant', notrelevant: 'Inte relevant' };
+export const mapStatus = (r) => {
+  const name = String(attr(r, 'name', 'title', 'label') ?? r.id);
+  return { id: String(r.id), name: STATUS_SV[name.toLowerCase().replace(/[\s_]+/g, '-')] ?? name };
+};
 
 // Fält som aldrig är behörigheter, även om namnet liknar en.
 const NOT_PERMISSION = /^(assigned-to-(group|user)|created-by|updated-by|owner|project|priority|status|building|labels?|checklist|topics?|template)$/;
 
 // Namnregler, i ordning. "Can set assignee and deadline" är rätten att tilldela, "Can be set as assignee" att bli ansvarig.
 const RULES = [
-  ['assign', /deadline|due|set-?assign/],
+  ['priority', /priorit/],
+  ['cost', /cost/],
+  ['assign', /deadline|due|set-?assign|assigned-to-and/],
   ['assignee', /assignee|assignable|be-?assigned/],
   ['assign', /assign/],
   ['comment', /comment/],
@@ -94,7 +101,7 @@ export function mapWorkflow(r, mapping) {
   const g = relData(r, 'assigned-to-group'), u = relData(r, 'assigned-to-user');
   return {
     id: String(r.id),
-    name: String(attr(r, 'name', 'title') ?? `Arbetsflöde ${r.id}`),
+    name: String(attr(r, 'name', 'title') ?? `Namnlöst arbetsflöde (${r.id})`),
     description: String(attr(r, 'description') ?? ''),
     type: String(attr(r, 'workflow-type') ?? ''),
     defaultAssignee: g ? pkey('g', String(g.id)) : u ? pkey('u', String(u.id)) : null,
@@ -104,8 +111,9 @@ export function mapWorkflow(r, mapping) {
 }
 
 /**
- * JSON:API-kropp som bara innehåller de relationer som ändrats. Finns flera fält för samma behörighet
- * (t.ex. ett för grupper och ett för användare) delas principalerna upp efter fältets typ i originalet.
+ * JSON:API-kropp som bara innehåller de relationer som ändrats. I StreamBIM håller ett fält både grupper och
+ * användare. Finns flera fält för samma behörighet (t.ex. ett för grupper och ett för användare) delas
+ * principalerna upp efter fältets typ i originalet.
  */
 export function patchBody(r, wf, after, mapping) {
   const relationships = {};
@@ -118,12 +126,14 @@ export function patchBody(r, wf, after, mapping) {
       const seen = (relData(r, field) ?? []).find((d) => (KIND_OF_TYPE[d.type] ?? '') === kind);
       return seen?.type ?? (kind === 'g' ? 'groups' : 'users');
     };
+    // Vilka slags principaler ett fält tar emot: namnet först (…-groups/…-users), sedan vad det redan
+    // innehåller om behörigheten är uppdelad på flera fält. Annars båda (StreamBIM:s fält blandar dem).
     const kindsOf = (field) => {
+      if (/groups?$/i.test(field)) return ['g'];
+      if (/(users?|members?)$/i.test(field)) return ['u'];
+      if (fields.length === 1) return ['g', 'u'];
       const ks = [...new Set((relData(r, field) ?? []).map((d) => KIND_OF_TYPE[d.type]))].filter(Boolean);
-      if (ks.length) return ks;
-      if (/group/i.test(field)) return ['g'];
-      if (/user|member/i.test(field)) return ['u'];
-      return ['g', 'u'];
+      return ks.length ? ks : ['g', 'u'];
     };
     const placed = new Set();
     for (const field of fields) {
