@@ -221,7 +221,7 @@ function renderMatrix() {
 
   const legend = h('div', { class: 'legend' }, PERMS.map((p) => h('label', { class: 'check', title: p.help },
     h('input', { type: 'checkbox', checked: f.perms.has(p.key), onchange: (e) => { e.target.checked ? f.perms.add(p.key) : f.perms.delete(p.key); renderMatrix(); } }),
-    h('b', null, p.short), ` ${p.label}`, S.mode === 'live' && !S.mapping.verified[p.key] ? h('span', { class: 'warnmark', title: 'Fältet är inte verifierat' }, ' ?') : null)));
+    ` ${p.label}`, S.mode === 'live' && !S.mapping.verified[p.key] ? h('span', { class: 'warnmark', title: 'Fältet är inte verifierat' }, ' ?') : null)));
 
   let title, table;
   if (f.who) {

@@ -53,7 +53,6 @@ label.check { display: inline-flex; gap: 4px; align-items: center; white-space: 
 .toolbar { display: flex; gap: 8px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
 .btngroup { display: inline-flex; gap: 4px; }
 .legend { display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: 12px; margin: 4px 0 6px; }
-.legend b { display: inline-block; min-width: 30px; }
 .warnmark { color: var(--changed); font-weight: 700; }
 
 .notice { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 4px 10px; margin: 6px 0; }
