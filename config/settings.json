@@ -1,7 +1,7 @@
 {
   "_info": "Inställningar för Arbetsflöde-admin. Behörighetsfälten är verifierade i Test 1, Sweco (Diagnostik 2026-12-01). Skrivning är avstängd tills PATCH är provad där med användarens godkännande. Även när den slås på skriver widgeten bara i projekten under allowedProjectIds, och bara efter bekräftelse.",
   "name": "Arbetsflöde-admin",
-  "version": "2026.12.01.3",
+  "version": "2026.12.02.1",
   "editMinLevel": 20,
   "write": {
     "enabled": false,

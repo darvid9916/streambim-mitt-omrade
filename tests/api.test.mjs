@@ -42,10 +42,18 @@ assert.ok(Object.values(realMap.verified).every(Boolean), 'alla fält är ifylld
 const realWf = mapWorkflow(real, realMap);
 assert.equal(realWf.name, 'Namnlöst arbetsflöde (1057)');
 assert.deepEqual(realWf.permissions.edit, ['u:a@x.se'], 'dubbletter räknas en gång');
-const realBody = patchBody(real, realWf, { ...realWf.permissions, edit: ['g:8', 'u:a@x.se'], general: ['g:8', 'u:b@x.se'] }, realMap);
-assert.deepEqual(realBody.data.relationships.editors.data, [{ type: 'groups', id: '8' }, { type: 'users', id: 'a@x.se' }], 'grupp och användare i samma fält');
-assert.deepEqual(realBody.data.relationships['general-access'].data, [{ type: 'groups', id: '8' }, { type: 'users', id: 'b@x.se' }]);
+const realBody = patchBody(real, realWf, { ...realWf.permissions, edit: ['u:a@x.se', 'u:c@x.se'], general: ['g:8'] }, realMap);
+assert.deepEqual(realBody.data.relationships.editors.data, [{ type: 'users', id: 'a@x.se' }, { type: 'users', id: 'c@x.se' }]);
+assert.deepEqual(realBody.data.relationships['general-access'].data, [{ type: 'groups', id: '8' }]);
 assert.deepEqual(Object.keys(realBody.data.relationships).sort(), ['editors', 'general-access']);
+// Grupper får bara gruppbehörigheter och personer bara Redigera flödet
+assert.throws(() => patchBody(real, realWf, { ...realWf.permissions, edit: ['g:8', 'u:a@x.se'] }, realMap), /bara till personer/);
+assert.throws(() => patchBody(real, realWf, { ...realWf.permissions, general: ['u:b@x.se'] }, realMap), /bara till grupper/);
+// En äldre felaktig post får finnas kvar och kan tas bort
+const legacy = { ...real, relationships: { ...real.relationships, 'can-close': { data: [{ type: 'groups', id: '8' }, { type: 'users', id: 'old@x.se' }] } } };
+const legacyWf = mapWorkflow(legacy, realMap);
+assert.deepEqual(patchBody(legacy, legacyWf, { ...legacyWf.permissions, close: ['g:8'] }, realMap).data.relationships['can-close'].data, [{ type: 'groups', id: '8' }]);
+assert.doesNotThrow(() => patchBody(legacy, legacyWf, { ...legacyWf.permissions, close: ['g:8', 'g:9', 'u:old@x.se'] }, realMap));
 
 // Mappning och PATCH-kropp
 const r = {
@@ -71,8 +79,8 @@ assert.deepEqual(body.data.relationships['close-groups'].data, [{ type: 'groups'
 assert.deepEqual(body.data.relationships['close-users'].data, []);
 assert.deepEqual(body.data.relationships['comment-groups'].data, [{ type: 'groups', id: '4' }], 'tomt fält: typen tas från namnet');
 assert.ok(!('priority' in body.data.relationships), 'bara ändrade relationer skickas');
-assert.throws(() => patchBody(r, wf, { ...wf.permissions, comment: ['u:b@x.se'] }, mapping), /Hittar inget fält/, 'användare hamnar aldrig i ett gruppfält');
-assert.throws(() => patchBody(r, wf, { ...wf.permissions, edit: ['g:1'] }, mapping), /okänt/);
+assert.throws(() => patchBody(r, wf, { ...wf.permissions, comment: ['u:b@x.se'] }, mapping), /bara till grupper/, 'användare hamnar aldrig i ett gruppfält');
+assert.throws(() => patchBody(r, wf, { ...wf.permissions, edit: ['u:z@x.se'] }, mapping), /okänt/);
 assert.equal(totalOf({ meta: { total: 12 } }), 12);
 assert.equal(totalOf({}), null);
 
@@ -86,10 +94,30 @@ assert.equal(workflows.length, 5);
 assert.deepEqual(m2.fields.edit, ['editors']);
 const avv = workflows.find((w) => w.name === 'Avvikelser');
 assert.deepEqual(avv.permissions.edit, ['u:bim@example.com']);
-const { groups, users } = await api.loadGroups();
+const { groups, users, memberSource } = await api.loadGroups();
+assert.equal(memberSource, 'group-members');
 assert.equal(groups.length, 7);
-assert.equal(groups.find((g) => g.name === '@Project').memberIds.length, 9);
+assert.equal(groups.find((g) => g.name === '@Project').memberIds.length, 10);
 assert.equal(users.get('el1@example.com').name, 'Filip Elektriker');
+assert.equal(users.size, 10, 'alla användare i projektet, även de som bara är med i @Project');
+assert.equal(groups.find((g) => g.name === '@Project').readOnly, true);
+for (const w of workflows) {
+  for (const [p, list] of Object.entries(w.permissions)) for (const k of list) assert.equal(k[0], p === 'edit' ? 'u' : 'g', `${w.name} ${p} ${k}`);
+}
+
+// Gruppmedlemmar: POST/DELETE ger fel (201/204 → DataCloneError) men gäller ändå, så resultatet läses tillbaka
+const el = groups.find((g) => g.name === '@EL - Elbolaget');
+assert.deepEqual(el.adminIds, ['el1@example.com']);
+const added = await api.setMember(el, 'konsult@example.com', true);
+assert.equal(added.verified, true);
+assert.match(added.note, /omläsning/);
+assert.ok(el.memberIds.includes('konsult@example.com') && el.memberships['konsult@example.com']);
+const removed = await api.setMember(el, 'konsult@example.com', false);
+assert.equal(removed.verified, true);
+assert.ok(!el.memberIds.includes('konsult@example.com'));
+await assert.rejects(api.setMember(el, 'el1@example.com', false), /sista gruppadminen/);
+await assert.rejects(api.setMember(groups.find((g) => g.name === '@Project'), 'konsult@example.com', false), /skrivskyddad/);
+assert.equal((await api.setMember(el, 'el2@example.com', true)).note, 'redan medlem');
 const statuses = await api.loadStatuses();
 const t = await api.countTopics(avv.id, new Map(statuses.map((s) => [s.id, s.name])));
 assert.equal(t.total, 137);
@@ -106,10 +134,14 @@ const live = { ...mockTransport({ latency: 0 }), mode: 'live' };
 const liveApi = createApi(live, apiCfg, settings);
 await liveApi.init(); await liveApi.loadWorkflows();
 assert.match(liveApi.canWrite().reason, /inte påslaget/, 'avstängd som standard');
+assert.match(liveApi.canWrite('members').reason, /inte påslaget/, 'gruppmedlemmar: avstängd som standard');
+const { groups: liveGroups } = await liveApi.loadGroups();
+await assert.rejects(liveApi.setMember(liveGroups.find((g) => g.id === '5'), 'konsult@example.com', true), /inte påslaget/);
 const on = { ...settings, write: { ...settings.write, enabled: true } };
 const otherProject = createApi({ ...live, projectId: async () => '9999' }, apiCfg, on);
 await otherProject.init().catch(() => {}); // mock har bara 5364: init misslyckas, men spärren ska ändå gälla
 assert.match(otherProject.canWrite().reason, /godkända projekt/);
+assert.match(otherProject.canWrite('members').reason, /godkända projekt/);
 const unknownFields = { ...apiCfg, permissionFields: {} };
 const testProject = createApi(live, unknownFields, on);
 await testProject.init(); await testProject.loadWorkflows();
@@ -121,11 +153,25 @@ assert.equal(ready.canWrite().ok, true, 'testprojekt + påslaget + verifierade f
 
 // Diagnostik läser bara
 const report = await api.probe();
-assert.ok(report.steps.every((s) => s.ok || s.name.includes('/pgw/')), JSON.stringify(report.steps.filter((s) => !s.ok)));
+assert.ok(report.steps.every((s) => s.ok || s.name.includes('/pgw/') || s.name.startsWith('Historik?')), JSON.stringify(report.steps.filter((s) => !s.ok)));
 assert.equal(report.base, '/project-5364/api/v1/v2');
 assert.equal(report.workflows.length, 5);
 assert.deepEqual(report.workflows.find((w) => w.id === '9001').fields.editors, { count: 1, types: ['users'] });
 assert.ok(!JSON.stringify(report.workflows).includes('@example.com'), 'översikten innehåller inga e-postadresser');
 assert.ok(report.steps.some((s) => s.name.includes('@Project')), 'gruppen med flest medlemmar provas');
 assert.ok(report.fields.some((f) => f.field === 'can-close' && f.suggested === 'close'));
+assert.ok(report.steps.some((s) => s.name.includes('group-members') && s.ok));
+assert.ok(report.steps.some((s) => s.name.startsWith('Historik?')), 'historik provas');
+
+// Logg: när listan läses om syns ändringar som gjorts direkt i StreamBIM
+const t2 = mockTransport({ latency: 0 });
+const api2 = createApi(t2, apiCfg, settings);
+await api2.init();
+const first = await api2.loadWorkflows();
+t2.simulateExternalChange();
+const second = await api2.loadWorkflows({ refresh: true });
+const { snapshotOf, diffSnapshots } = await import('../js/model.js');
+const diff = diffSnapshots(snapshotOf(first.workflows), snapshotOf(second.workflows));
+assert.equal(diff.length, 1);
+assert.equal(diff[0].perm, 'comment');
 console.log('api: ok');

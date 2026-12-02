@@ -1,19 +1,24 @@
 // Arbetsflöde-admin – StreamBIM-widget. UI:t. Pratar bara med API-lagret (api/streambim.js) och datamodellen (model.js).
+//
+// Två sorters behörigheter, som i StreamBIM:s egen datamodell, och de hålls isär i gränssnittet:
+//   Gruppbehörigheter (Allmän, Tilldela, Ansvarig, Kommentera, Stänga, Prioritet, Kostnad) → bara grupper. Fliken Gruppbehörigheter.
+//   Redigera flödet (editors) → bara enskilda personer. Fliken Redigera flöde.
 import {
-  PERMS, PERM_KEYS, permOf, levelName, canEdit, pkey, parsePkey, has, isChanged, toggle, changes, changeCount,
-  wfAfter, linkedPrincipals, principals, principalName, userRights, flatMatrix, toCsv,
+  PERMS, PERM_KEYS, GROUP_PERMS, GROUP_PERM_KEYS, allowedFor, permOf, levelName, canEdit, pkey, parsePkey, effective, has, isChanged,
+  toggle, changes, changeCount, wfAfter, linkedPrincipals, principals, principalName, userRights, flatMatrix, toCsv,
+  membersOf, toggleMember, memberChanges, memberChangeCount, groupLock, adminProblem, snapshotOf, diffSnapshots,
 } from './model.js';
 import { createApi, pool } from './api/streambim.js';
 import { liveTransport, errText } from './api/transport.js';
 import { mockTransport } from './api/mock.js';
-import { readLog, appendLog, clearLog, LOG_HEAD, logRow } from './log.js';
+import { readLog, appendLog, clearLog, readSnapshot, writeSnapshot, LOG_HEAD, logRow } from './log.js';
 import { xlsx } from './xlsx.js';
 
 const S = {
-  api: null, settings: null, apiCfg: null, mode: 'live', projectId: '', email: '', level: null, editable: false,
-  workflows: [], groups: [], users: new Map(), statuses: [], mapping: null, topics: new Map(),
-  draft: {}, tab: 'overview', expanded: false, probe: null,
-  filter: { who: '', wf: '', q: '', onlyWithRights: true, perms: new Set(PERM_KEYS) },
+  api: null, transport: null, settings: null, apiCfg: null, mode: 'live', projectId: '', email: '', level: null, editable: false,
+  workflows: [], groups: [], users: new Map(), memberSource: '', statuses: [], mapping: null, topics: new Map(),
+  draft: {}, mdraft: {}, tab: 'overview', expanded: false, probe: null, openGroups: new Set(), check: null,
+  filter: { who: '', wf: '', q: '', onlyWithRights: true, perms: new Set(GROUP_PERM_KEYS), log: 'all' },
 };
 
 // ---------- små hjälpare ----------
@@ -32,10 +37,13 @@ function h(tag, props, ...kids) {
   return el;
 }
 const pn = (key) => principalName(key, S.groups, S.users);
+const un = (id) => S.users.get(id)?.name ?? id;
 const byName = (a, b) => a.name.localeCompare(b.name, 'sv');
 const today = () => new Date().toISOString().slice(0, 10);
 const now = () => new Date().toLocaleString('sv-SE');
 const fileBase = () => `Arbetsflode-admin_${S.projectId}_${today()}`;
+const totalChanges = () => changeCount(S.workflows, S.draft) + memberChangeCount(S.groups, S.mdraft);
+const activeUsers = () => [...S.users.values()].filter((u) => !u.inactive).sort(byName);
 function download(name, data, type) {
   const url = URL.createObjectURL(new Blob([data], { type }));
   const a = h('a', { href: url, download: name });
@@ -72,7 +80,7 @@ async function boot() {
       transport = liveTransport(window.StreamBIM.API);
       $('expandBtn').hidden = false;
     }
-    S.mode = transport.mode;
+    S.mode = transport.mode; S.transport = transport;
     S.api = createApi(transport, S.apiCfg, S.settings);
     $('who').textContent = 'Läser arbetsflöden…';
     const info = await S.api.init();
@@ -80,7 +88,8 @@ async function boot() {
     const [level, wf, gr, statuses] = await Promise.all([S.api.myLevel(), S.api.loadWorkflows(), S.api.loadGroups(), S.api.loadStatuses()]);
     S.level = level; S.editable = canEdit(level, S.settings.editMinLevel);
     S.workflows = wf.workflows.sort(byName); S.mapping = wf.mapping;
-    S.groups = gr.groups.sort(byName); S.users = gr.users; S.statuses = statuses;
+    S.groups = gr.groups.sort(byName); S.users = gr.users; S.memberSource = gr.memberSource; S.statuses = statuses;
+    detectExternalChanges();
     renderHeader();
     renderNotices();
     renderAll();
@@ -107,7 +116,7 @@ function renderNotices() {
     h('a', { href: '?mock=1&roll=anvandare' }, 'Prova som vanlig användare'), ' · ', h('a', { href: '?mock=1' }, 'som projektadmin'), '.'));
   if (!S.editable) items.push(h('p', null, S.level == null
     ? 'Kunde inte läsa din roll i projektet, så vyn är skrivskyddad.'
-    : `Du är ${levelName(S.level).toLowerCase()} i projektet. Bara projektadmin och högre kan ändra behörigheter, så vyn är skrivskyddad.`));
+    : `Du är ${levelName(S.level).toLowerCase()} i projektet. Bara projektadmin och högre kan ändra behörigheter och grupper, så vyn är skrivskyddad.`));
   const unverified = PERM_KEYS.filter((p) => !S.mapping.verified[p]);
   if (S.mode === 'live' && unverified.length) {
     const missing = unverified.filter((p) => !S.mapping.fields[p].length);
@@ -135,8 +144,18 @@ function setTab(tab) {
 }
 
 function renderAll() {
-  ({ overview: renderOverview, matrix: renderMatrix, groups: renderGroups, log: renderLog, diag: renderDiag })[S.tab]?.();
+  ({ overview: renderOverview, matrix: renderMatrix, editors: renderEditors, groups: renderGroups, log: renderLog, diag: renderDiag })[S.tab]?.();
   renderDraftBar();
+}
+
+/** Förklaring överst i flikarna, så att grupp- och personbehörigheter inte blandas ihop. */
+function scopeNote(active) {
+  const link = (tab, text) => (S.tab === tab ? h('strong', null, text) : h('button', { class: 'link', type: 'button', onclick: () => setTab(tab) }, text));
+  return h('div', { class: 'scope' },
+    h('div', { class: `scope-row${active === 'groups' ? ' active' : ''}` }, h('span', { class: 'tag g' }, 'Grupper'),
+      h('span', null, link('matrix', 'Gruppbehörigheter'), ': ', GROUP_PERMS.map((p) => p.label).join(', '), '. Ges bara till grupper. Vem som ingår i en grupp ändras under ', link('groups', 'Grupper'), '.')),
+    h('div', { class: `scope-row${active === 'editors' ? ' active' : ''}` }, h('span', { class: 'tag u' }, 'Personer'),
+      h('span', null, link('editors', 'Redigera flödet'), ': ändra arbetsflödets mall och behörigheter. Ges bara till enskilda personer, aldrig till grupper.')));
 }
 
 // ---------- A. Överblick ----------
@@ -152,17 +171,20 @@ function renderOverview() {
   const sec = $('tab-overview');
   const q = S.filter.q.toLowerCase();
   const list = S.workflows.filter((w) => !q || w.name.toLowerCase().includes(q) || w.description.toLowerCase().includes(q));
+  const chip = (k) => h('button', {
+    class: 'chip link', type: 'button', title: `Vad får ${pn(k)} göra?`,
+    onclick: () => { S.filter.who = k; S.filter.wf = ''; setTab('matrix'); },
+  }, pn(k));
   const rows = list.map((wf) => {
-    const linked = linkedPrincipals(wf);
+    const groupKeys = [...new Set(GROUP_PERM_KEYS.flatMap((p) => wf.permissions[p] ?? []))].filter((k) => parsePkey(k).kind === 'g').sort((a, b) => pn(a).localeCompare(pn(b), 'sv'));
+    const editors = (wf.permissions.edit ?? []);
     return h('tr', null,
       h('td', null, h('button', { class: 'link', type: 'button', onclick: () => { S.filter.wf = wf.id; S.filter.who = ''; setTab('matrix'); } }, wf.name),
         wf.description ? h('div', { class: 'muted small' }, wf.description) : null),
       h('td', null, wf.defaultAssignee ? pn(wf.defaultAssignee) : h('span', { class: 'muted' }, '–')),
       ...topicCell(wf),
-      h('td', null, linked.length ? linked.map((k) => h('button', {
-        class: 'chip link', type: 'button', title: `Vad får ${pn(k)} göra?`,
-        onclick: () => { S.filter.who = k; S.filter.wf = ''; setTab('matrix'); },
-      }, pn(k))) : h('span', { class: 'muted' }, 'Inga')),
+      h('td', null, groupKeys.length ? groupKeys.map(chip) : h('span', { class: 'muted' }, 'Inga')),
+      h('td', null, editors.length ? editors.map(chip) : h('span', { class: 'muted' }, 'Inga')),
     );
   });
   sec.replaceChildren(
@@ -172,32 +194,39 @@ function renderOverview() {
       h('span', { class: 'grow' }),
       exportButtons()),
     h('div', { class: 'scroll' }, h('table', { class: 'grid' },
-      h('thead', null, h('tr', null, h('th', null, 'Arbetsflöde'), h('th', null, 'Förvald ansvarig'), h('th', { class: 'num' }, 'Ärenden'), h('th', null, 'Ärenden per status'), h('th', null, 'Kopplade grupper och användare'))),
-      h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: 5, class: 'muted' }, 'Inga arbetsflöden.'))))),
-    h('p', { class: 'muted small' }, 'StreamBIM:s arbetsflöden har inga egna steg. Ärendestatus (Öppen, Klar, Stängd, Inte relevant) är gemensam för projektet, och behörigheterna gäller hela flödet. Klicka på ett flöde eller en grupp för att se behörigheterna.'),
+      h('thead', null, h('tr', null, h('th', null, 'Arbetsflöde'), h('th', null, 'Förvald ansvarig'), h('th', { class: 'num' }, 'Ärenden'), h('th', null, 'Ärenden per status'),
+        h('th', null, 'Grupper med behörighet'), h('th', null, 'Kan redigera flödet (personer)'))),
+      h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: 6, class: 'muted' }, 'Inga arbetsflöden.'))))),
+    h('p', { class: 'muted small' }, 'StreamBIM:s arbetsflöden har inga egna steg. Ärendestatus (Öppen, Klar, Stängd, Inte relevant) är gemensam för projektet, och behörigheterna gäller hela flödet. Klicka på ett flöde, en grupp eller en person för att se behörigheterna.'),
   );
 }
 
-// ---------- B. Behörighetsmatris ----------
+// ---------- B. Gruppbehörigheter ----------
+/** Knapp för en behörighet. En principal av fel slag (t.ex. en person i en gruppbehörighet) kan bara tas bort. */
 function permButton(wf, perm, p, mini) {
   const on = has(wf, S.draft, perm, p), changed = isChanged(wf, S.draft, perm, p), def = permOf(perm);
+  const wrongKind = !allowedFor(perm, parsePkey(p).kind);
+  const why = perm === 'edit' ? 'Redigera flödet ges bara till enskilda personer.' : 'Gruppbehörigheter ges bara till grupper.';
   return h('button', {
-    type: 'button', class: `perm${on ? ' on' : ''}${changed ? ' changed' : ''}${mini ? ' mini' : ''}`,
-    'aria-pressed': String(on), disabled: !S.editable,
-    title: `${def.label} – ${pn(p)} i ${wf.name}${changed ? ' (ändrad i utkastet)' : ''}\n${def.help}`,
+    type: 'button', class: `perm${on ? ' on' : ''}${changed ? ' changed' : ''}${mini ? ' mini' : ''}${wrongKind ? ' legacy' : ''}`,
+    'aria-pressed': String(on), disabled: !S.editable || (wrongKind && !on),
+    title: wrongKind
+      ? `${def.label} – ${pn(p)} i ${wf.name}. ${why}${on ? ' Den här äldre posten kan bara tas bort.' : ''}`
+      : `${def.label} – ${pn(p)} i ${wf.name}${changed ? ' (ändrad i utkastet)' : ''}\n${def.help}`,
     dataset: { wf: wf.id, perm, p },
   }, mini ? def.short : on ? '✓' : '');
 }
 
+/** Personer som (felaktigt) har en direkt gruppbehörighet. StreamBIM:s egen app kan inte skapa sådana, men API:t kan. */
+const legacyUserRows = (rows, wfs) => rows.filter((r) => r.kind === 'u' && wfs.some((wf) => GROUP_PERM_KEYS.some((p) => has(wf, S.draft, p, r.key) || (wf.permissions[p] ?? []).includes(r.key))));
+
 function whoOptions() {
-  const rows = principals(S.workflows, S.groups, S.users, S.draft);
-  const directUsers = new Set(rows.filter((r) => r.kind === 'u').map((r) => r.key));
   return [
     h('option', { value: '' }, 'Alla grupper'),
-    h('optgroup', { label: 'Grupper' }, rows.filter((r) => r.kind === 'g').map((r) => h('option', { value: r.key, selected: S.filter.who === r.key }, r.name))),
-    h('optgroup', { label: 'Användare (via grupper och direkt)' }, [...S.users.values()].sort(byName).map((u) => {
-      const k = pkey('u', u.email);
-      return h('option', { value: k, selected: S.filter.who === k }, `${u.name}${directUsers.has(k) ? ' *' : ''}`);
+    h('optgroup', { label: 'Grupper' }, S.groups.map((g) => { const k = pkey('g', g.id); return h('option', { value: k, selected: S.filter.who === k }, g.name); })),
+    h('optgroup', { label: 'Person (vad hen får via sina grupper)' }, activeUsers().map((u) => {
+      const k = pkey('u', u.id);
+      return h('option', { value: k, selected: S.filter.who === k }, u.name);
     })),
   ];
 }
@@ -205,13 +234,14 @@ function whoOptions() {
 function renderMatrix() {
   const sec = $('tab-matrix');
   const f = S.filter;
-  const perms = PERMS.filter((p) => f.perms.has(p.key));
+  const perms = GROUP_PERMS.filter((p) => f.perms.has(p.key));
   const q = f.q.toLowerCase();
   const wfs = S.workflows.filter((w) => (!f.wf || w.id === f.wf) && (!q || !f.who || w.name.toLowerCase().includes(q)));
-  const allRows = principals(S.workflows, S.groups, S.users, S.draft);
+  const all = principals(S.workflows, S.groups, S.users, S.draft);
+  const groupRows = [...all.filter((r) => r.kind === 'g'), ...legacyUserRows(all, S.workflows)];
 
   const controls = h('div', { class: 'toolbar wrap' },
-    h('label', null, 'Grupp/användare ', h('select', { onchange: (e) => { f.who = e.target.value; renderMatrix(); } }, whoOptions())),
+    h('label', null, 'Grupp/person ', h('select', { onchange: (e) => { f.who = e.target.value; renderMatrix(); } }, whoOptions())),
     h('label', null, 'Arbetsflöde ', h('select', { onchange: (e) => { f.wf = e.target.value; renderMatrix(); } },
       h('option', { value: '' }, 'Alla arbetsflöden'), S.workflows.map((w) => h('option', { value: w.id, selected: f.wf === w.id }, w.name)))),
     h('input', { type: 'search', placeholder: f.who ? 'Sök arbetsflöde…' : 'Sök grupp…', value: f.q, oninput: (e) => { f.q = e.target.value; renderMatrix(); } }),
@@ -219,92 +249,194 @@ function renderMatrix() {
     h('span', { class: 'grow' }),
     exportButtons());
 
-  const legend = h('div', { class: 'legend' }, PERMS.map((p) => h('label', { class: 'check', title: p.help },
+  const legend = h('div', { class: 'legend' }, GROUP_PERMS.map((p) => h('label', { class: 'check', title: p.help },
     h('input', { type: 'checkbox', checked: f.perms.has(p.key), onchange: (e) => { e.target.checked ? f.perms.add(p.key) : f.perms.delete(p.key); renderMatrix(); } }),
     ` ${p.label}`, S.mode === 'live' && !S.mapping.verified[p.key] ? h('span', { class: 'warnmark', title: 'Fältet är inte verifierat' }, ' ?') : null)));
 
-  let title, table;
-  if (f.who) {
-    // "Vad får X göra?" – rader = arbetsflöden, kolumner = behörigheter
-    const { kind, id } = parsePkey(f.who);
-    const isUser = kind === 'u';
-    const groupsOfUser = isUser ? S.groups.filter((g) => g.memberIds.includes(id)) : [];
+  let title, table, after = null;
+  const legacyNote = (r) => (r.kind === 'u' ? h('div', { class: 'muted small warnmark' }, 'person med direkt gruppbehörighet: kan bara tas bort') : null);
+  if (f.who && parsePkey(f.who).kind === 'u') {
+    // "Vad får person X göra?" – gruppbehörigheter via grupper (skrivskyddat här) + Redigera flödet (direkt, ändras här)
+    const { id } = parsePkey(f.who);
+    const groupsOfUser = S.groups.filter((g) => membersOf(g, S.mdraft).includes(id));
     title = h('div', { class: 'title' },
       h('h2', null, `Vad får ${pn(f.who)} göra?`),
-      isUser ? h('p', { class: 'muted small' }, `Medlem i: ${groupsOfUser.map((g) => g.name).join(', ') || 'inga grupper'}. Bocken gäller direkt behörighet. "via" visar vad användaren får genom sina grupper.`)
-        : h('p', { class: 'muted small' }, `Medlemmar: ${memberNames(id)}`));
-    const rows = wfs.filter((wf) => !f.onlyWithRights || perms.some((p) => isUser
-      ? userRights(id, wf, S.groups, S.draft)[p.key].length : has(wf, S.draft, p.key, f.who)));
+      h('p', { class: 'muted small' }, `Medlem i: ${groupsOfUser.map((g) => g.name).join(', ') || 'inga grupper'}. `,
+        'Gruppbehörigheterna kommer från grupperna och ändras i gruppen, eller genom att lägga till eller ta bort personen i en grupp under ',
+        h('button', { class: 'link', type: 'button', onclick: () => setTab('groups') }, 'Grupper'), '. ', h('strong', null, 'Redigera flödet'), ' ges direkt till personen.'));
+    const viaOf = (wf) => {
+      const via = { ...userRights(id, wf, S.groups.map((g) => ({ ...g, memberIds: membersOf(g, S.mdraft) })), S.draft) };
+      return via;
+    };
+    const rows = wfs.filter((wf) => !f.onlyWithRights || perms.some((p) => viaOf(wf)[p.key].length) || has(wf, S.draft, 'edit', f.who));
+    table = h('table', { class: 'grid matrix' },
+      h('thead', null,
+        h('tr', null, h('th', { class: 'sticky', rowspan: 2 }, 'Arbetsflöde'), h('th', { class: 'c band g', colspan: perms.length }, 'Gruppbehörigheter (via grupper)'), h('th', { class: 'c band u sep' }, 'Personbehörighet')),
+        h('tr', null, perms.map((p) => h('th', { class: 'c', title: p.help }, p.label)), h('th', { class: 'c sep', title: permOf('edit').help }, 'Redigera flödet'))),
+      h('tbody', null, rows.length ? rows.map((wf) => {
+        const via = viaOf(wf);
+        return h('tr', null, h('th', { class: 'sticky' }, wf.name),
+          perms.map((p) => {
+            const groupsVia = via[p.key].filter((k) => k !== f.who);
+            const direct = has(wf, S.draft, p.key, f.who) || (wf.permissions[p.key] ?? []).includes(f.who);
+            return h('td', { class: 'c' },
+              direct ? permButton(wf, p.key, f.who) : groupsVia.length ? h('span', { class: 'vmark', title: `Via ${groupsVia.map(pn).join(', ')}` }, '✓') : h('span', { class: 'muted' }, '–'),
+              groupsVia.map((k) => h('div', { class: 'via' }, `via ${pn(k)}`)));
+          }),
+          h('td', { class: 'c sep' }, permButton(wf, 'edit', f.who)));
+      }) : h('tr', null, h('td', { colspan: perms.length + 2, class: 'muted' }, 'Inga behörigheter.'))));
+  } else if (f.who) {
+    // "Vad får grupp X göra?" – rader = arbetsflöden, kolumner = gruppbehörigheter
+    const { id } = parsePkey(f.who);
+    title = h('div', { class: 'title' },
+      h('h2', null, `Vad får ${pn(f.who)} göra?`),
+      h('p', { class: 'muted small' }, `Medlemmar: ${memberNames(id)}. En grupp kan inte få Redigera flödet; den rätten ges till personer.`));
+    const rows = wfs.filter((wf) => !f.onlyWithRights || perms.some((p) => has(wf, S.draft, p.key, f.who)));
     table = h('table', { class: 'grid matrix' },
       h('thead', null, h('tr', null, h('th', { class: 'sticky' }, 'Arbetsflöde'), perms.map((p) => h('th', { class: 'c', title: p.help }, p.label)))),
-      h('tbody', null, rows.length ? rows.map((wf) => {
-        const via = isUser ? userRights(id, wf, S.groups, S.draft) : null;
-        return h('tr', null, h('th', { class: 'sticky' }, wf.name), perms.map((p) => h('td', { class: 'c' },
-          permButton(wf, p.key, f.who),
-          via ? via[p.key].filter((k) => k !== f.who).map((k) => h('div', { class: 'via' }, `via ${pn(k)}`)) : null)));
-      }) : h('tr', null, h('td', { colspan: perms.length + 1, class: 'muted' }, 'Inga behörigheter.'))));
+      h('tbody', null, rows.length ? rows.map((wf) => h('tr', null, h('th', { class: 'sticky' }, wf.name), perms.map((p) => h('td', { class: 'c' }, permButton(wf, p.key, f.who)))))
+        : h('tr', null, h('td', { colspan: perms.length + 1, class: 'muted' }, 'Inga behörigheter. Avmarkera "Bara med behörighet" för att ge gruppen behörighet.'))));
   } else if (f.wf) {
-    // "Vem får göra vad i flöde Y?" – rader = grupper/användare, kolumner = behörigheter
+    // "Vilka grupper får göra vad i flöde Y?" – rader = grupper, kolumner = gruppbehörigheter
     const wf = S.workflows.find((w) => w.id === f.wf);
-    title = h('div', { class: 'title' }, h('h2', null, `Vem får göra vad i ${wf.name}?`), wf.description ? h('p', { class: 'muted small' }, wf.description) : null);
-    const rows = allRows.filter((r) => (!q || r.name.toLowerCase().includes(q)) && (!f.onlyWithRights || perms.some((p) => has(wf, S.draft, p.key, r.key))));
+    title = h('div', { class: 'title' }, h('h2', null, `Vilka grupper får göra vad i ${wf.name}?`), wf.description ? h('p', { class: 'muted small' }, wf.description) : null);
+    const rows = groupRows.filter((r) => (!q || r.name.toLowerCase().includes(q)) && (!f.onlyWithRights || perms.some((p) => has(wf, S.draft, p.key, r.key))));
     table = h('table', { class: 'grid matrix' },
-      h('thead', null, h('tr', null, h('th', { class: 'sticky' }, 'Grupp/användare'), perms.map((p) => h('th', { class: 'c', title: p.help }, p.label)))),
-      h('tbody', null, rows.length ? rows.map((r) => h('tr', null, principalHeader(r), perms.map((p) => h('td', { class: 'c' }, permButton(wf, p.key, r.key)))))
-        : h('tr', null, h('td', { colspan: perms.length + 1, class: 'muted' }, 'Ingen har behörighet. Avmarkera "Bara med behörighet" för att lägga till grupper.'))));
+      h('thead', null, h('tr', null, h('th', { class: 'sticky' }, 'Grupp'), perms.map((p) => h('th', { class: 'c', title: p.help }, p.label)))),
+      h('tbody', null, rows.length ? rows.map((r) => h('tr', null, principalHeader(r, legacyNote(r)), perms.map((p) => h('td', { class: 'c' }, permButton(wf, p.key, r.key)))))
+        : h('tr', null, h('td', { colspan: perms.length + 1, class: 'muted' }, 'Ingen grupp har behörighet. Avmarkera "Bara med behörighet" för att lägga till grupper.'))));
+    const editors = effective(wf, S.draft, 'edit');
+    after = h('p', { class: 'small' }, h('span', { class: 'tag u' }, 'Personer'), ' Kan redigera flödet: ',
+      editors.length ? editors.map(pn).join(', ') : h('span', { class: 'muted' }, 'ingen'), ' · ',
+      h('button', { class: 'link', type: 'button', onclick: () => setTab('editors') }, 'Ändra under Redigera flöde →'));
   } else {
-    // Hela matrisen – rader = grupper/användare, kolumner = arbetsflöden, en knapp per behörighet i varje cell
+    // Hela matrisen – rader = grupper, kolumner = arbetsflöden, en knapp per gruppbehörighet i varje cell
     title = h('div', { class: 'title' }, h('h2', null, 'Alla grupper × arbetsflöden'),
-      h('p', { class: 'muted small' }, 'Välj en grupp eller ett arbetsflöde ovan för en tydligare vy. Klicka på en förkortning för att ändra.'));
-    const rows = allRows.filter((r) => (!q || r.name.toLowerCase().includes(q)) && (!f.onlyWithRights || wfs.some((wf) => perms.some((p) => has(wf, S.draft, p.key, r.key)))));
+      h('p', { class: 'muted small' }, 'Välj en grupp, en person eller ett arbetsflöde ovan för en tydligare vy. Klicka på en förkortning för att ändra.'));
+    const rows = groupRows.filter((r) => (!q || r.name.toLowerCase().includes(q)) && (!f.onlyWithRights || wfs.some((wf) => perms.some((p) => has(wf, S.draft, p.key, r.key)))));
     table = h('table', { class: 'grid matrix full' },
-      h('thead', null, h('tr', null, h('th', { class: 'sticky' }, 'Grupp/användare'), wfs.map((wf) => h('th', { class: 'c' },
+      h('thead', null, h('tr', null, h('th', { class: 'sticky' }, 'Grupp'), wfs.map((wf) => h('th', { class: 'c' },
         h('button', { class: 'link', type: 'button', onclick: () => { f.wf = wf.id; renderMatrix(); } }, wf.name))))),
-      h('tbody', null, rows.map((r) => h('tr', null, principalHeader(r),
+      h('tbody', null, rows.map((r) => h('tr', null, principalHeader(r, legacyNote(r)),
         wfs.map((wf) => h('td', { class: 'cell' }, perms.map((p) => permButton(wf, p.key, r.key, true))))))));
   }
-  sec.replaceChildren(controls, legend, title, h('div', { class: 'scroll' }, table),
-    h('p', { class: 'muted small' }, 'Kan bli ansvarig och Kommentera ger automatiskt läsrätt till flödets ärenden. Stänga ger inte rätt att markera som klar.'));
+  sec.replaceChildren(...[scopeNote('groups'), controls, legend, title, h('div', { class: 'scroll' }, table), after].filter(Boolean),
+    h('p',{ class: 'muted small' }, 'Kan bli ansvarig och Kommentera ger automatiskt läsrätt till flödets ärenden. Stänga ger inte rätt att markera som klar.'));
 }
 
 function memberNames(groupId) {
   const g = S.groups.find((x) => x.id === groupId);
   if (!g) return 'okänt';
   if (g.memberError) return `kunde inte läsas (${g.memberError})`;
-  return g.memberIds.map((e) => S.users.get(e)?.name ?? e).join(', ') || 'inga';
+  return membersOf(g, S.mdraft).map(un).join(', ') || 'inga';
 }
 
-function principalHeader(r) {
+function principalHeader(r, extra) {
+  const g = r.kind === 'g' ? S.groups.find((x) => x.id === r.id) : null;
   return h('th', { class: 'sticky' },
     h('button', { class: 'link', type: 'button', onclick: () => { S.filter.who = r.key; S.filter.wf = ''; renderMatrix(); } }, r.name),
-    h('div', { class: 'muted small' }, r.kind === 'g' ? `${r.memberIds.length} medlemmar` : 'enskild användare'));
+    h('div', { class: 'muted small' }, r.kind === 'g' ? `${g ? membersOf(g, S.mdraft).length : r.memberIds.length} medlemmar` : 'enskild person'), extra);
 }
 
-// ---------- Grupper och medlemmar ----------
+// ---------- C. Redigera flöde (bara personer) ----------
+function renderEditors() {
+  const sec = $('tab-editors');
+  const q = S.filter.q.toLowerCase();
+  const list = S.workflows.filter((w) => !q || w.name.toLowerCase().includes(q) || [...new Set([...(w.permissions.edit ?? []), ...effective(w, S.draft, 'edit')])].some((k) => pn(k).toLowerCase().includes(q)));
+  const rows = list.map((wf) => {
+    const shown = [...new Set([...(wf.permissions.edit ?? []), ...effective(wf, S.draft, 'edit')])].sort((a, b) => pn(a).localeCompare(pn(b), 'sv'));
+    const chips = shown.map((k) => {
+      const on = has(wf, S.draft, 'edit', k), changed = isChanged(wf, S.draft, 'edit', k);
+      const wrong = parsePkey(k).kind !== 'u';
+      return h('span', { class: `chip person${changed ? (on ? ' added' : ' removed') : ''}${wrong ? ' legacy' : ''}`, title: wrong ? 'En grupp ska inte kunna redigera flödet. Ta bort den och ge rätten till personer i stället.' : S.users.get(parsePkey(k).id)?.email ?? '' },
+        changed && on ? '+ ' : '', pn(k), wrong ? ' (grupp)' : '',
+        S.editable ? h('button', { type: 'button', class: 'x', title: on ? `Ta bort ${pn(k)}` : `Ångra: behåll ${pn(k)}`, onclick: () => edit(() => { S.draft = toggle(S.draft, wf, 'edit', k); }) }, on ? '×' : '↺') : null);
+    });
+    const cur = new Set(effective(wf, S.draft, 'edit'));
+    const add = S.editable ? h('select', {
+      class: 'add-person', 'aria-label': `Lägg till person som kan redigera ${wf.name}`,
+      onchange: (e) => { const v = e.target.value; if (v) edit(() => { S.draft = toggle(S.draft, wf, 'edit', v, true); }); },
+    }, h('option', { value: '' }, '+ Lägg till person…'), activeUsers().filter((u) => !cur.has(pkey('u', u.id))).map((u) => h('option', { value: pkey('u', u.id) }, `${u.name}${u.email !== u.name ? ` (${u.email})` : ''}`))) : null;
+    return h('tr', null,
+      h('td', null, h('strong', null, wf.name), wf.description ? h('div', { class: 'muted small' }, wf.description) : null),
+      h('td', null, chips.length ? chips : h('span', { class: 'muted' }, 'Ingen person'), add ? h('div', null, add) : null));
+  });
+  sec.replaceChildren(scopeNote('editors'),
+    h('div', { class: 'toolbar' },
+      h('input', { type: 'search', placeholder: 'Sök arbetsflöde eller person…', value: S.filter.q, oninput: (e) => { S.filter.q = e.target.value; renderEditors(); } }),
+      S.mode === 'live' && !S.mapping.verified.edit ? h('span', { class: 'warnmark' }, 'Fältet editors är inte verifierat') : null),
+    h('h2', null, 'Vilka personer får redigera arbetsflödet?'),
+    h('p', { class: 'muted small' }, 'Den som får redigera ett flöde kan ändra dess mall (titel, beskrivning, förvald ansvarig, etiketter, prioritet, kostnad) och vilka grupper som har behörighet i det. Rätten ges bara till enskilda personer, inte till grupper. Ändringarna hamnar i utkastet och sparas först när du granskat dem.'),
+    h('div', { class: 'scroll' }, h('table', { class: 'grid' },
+      h('thead', null, h('tr', null, h('th', null, 'Arbetsflöde'), h('th', null, 'Kan redigera flödet'))),
+      h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: 2, class: 'muted' }, 'Inga arbetsflöden.'))))));
+}
+
+/** Kör en ändring av utkastet och visa fel (t.ex. fel slags principal) i stället för att krascha. */
+function edit(fn) {
+  try { showError(''); fn(); } catch (e) { showError(errText(e)); }
+  renderAll();
+}
+
+// ---------- D. Grupper och medlemmar ----------
 function renderGroups() {
   const q = S.filter.q.toLowerCase();
-  const cards = S.groups.filter((g) => !q || g.name.toLowerCase().includes(q) || g.memberIds.some((e) => e.toLowerCase().includes(q) || (S.users.get(e)?.name ?? '').toLowerCase().includes(q)))
+  const canChangeMembers = S.editable && S.memberSource === 'group-members';
+  const cards = S.groups.filter((g) => !q || g.name.toLowerCase().includes(q) || membersOf(g, S.mdraft).some((id) => id.toLowerCase().includes(q) || un(id).toLowerCase().includes(q)))
     .map((g) => {
       const k = pkey('g', g.id);
-      const flows = S.workflows.map((wf) => [wf, PERMS.filter((p) => has(wf, S.draft, p.key, k))]).filter(([, ps]) => ps.length);
-      return h('details', { class: 'card' },
-        h('summary', null, h('strong', null, g.name), h('span', { class: 'muted small' }, ` · ${g.memberIds.length} medlemmar · ${flows.length} arbetsflöden`)),
+      const flows = S.workflows.map((wf) => [wf, GROUP_PERMS.filter((p) => has(wf, S.draft, p.key, k))]).filter(([, ps]) => ps.length);
+      const cur = membersOf(g, S.mdraft);
+      const shown = [...new Set([...(g.memberIds ?? []), ...cur])].sort((a, b) => un(a).localeCompare(un(b), 'sv'));
+      const lock = groupLock(g);
+      const editableHere = canChangeMembers && !lock;
+      const problem = adminProblem(g, S.mdraft);
+      const pending = memberChanges([g], S.mdraft)[0];
+      const rows = shown.map((id) => {
+        const u = S.users.get(id), isNow = cur.includes(id), was = (g.memberIds ?? []).includes(id);
+        const isAdmin = (g.adminIds ?? []).includes(id);
+        const lastAdmin = isAdmin && isNow && (g.adminIds ?? []).filter((a) => cur.includes(a)).length <= 1;
+        const cls = isNow && !was ? 'added' : !isNow && was ? 'removed' : '';
+        return h('tr', { class: cls },
+          h('td', null, cls === 'added' ? '+ ' : '', u?.name ?? id), h('td', null, u?.email ?? id), h('td', null, u?.level != null ? levelName(u.level) : '–'),
+          h('td', null, isAdmin ? 'Gruppadmin' : ''),
+          editableHere ? h('td', { class: 'c' }, isNow
+            ? h('button', { type: 'button', class: 'ghost small', disabled: lastAdmin, title: lastAdmin ? 'Gruppen måste ha minst en gruppadmin.' : `Ta bort ${u?.name ?? id} ur ${g.name}`, onclick: () => edit(() => { S.mdraft = toggleMember(S.mdraft, g, id, false); }) }, 'Ta bort')
+            : h('button', { type: 'button', class: 'ghost small', onclick: () => edit(() => { S.mdraft = toggleMember(S.mdraft, g, id, true); }) }, 'Ångra')) : null);
+      });
+      const addSel = editableHere ? h('select', {
+        class: 'add-person', 'aria-label': `Lägg till person i ${g.name}`,
+        onchange: (e) => { const v = e.target.value; if (v) edit(() => { S.mdraft = toggleMember(S.mdraft, g, v, true); }); },
+      }, h('option', { value: '' }, '+ Lägg till person i gruppen…'), activeUsers().filter((u) => !cur.includes(u.id)).map((u) => h('option', { value: u.id }, `${u.name}${u.email !== u.name ? ` (${u.email})` : ''}`))) : null;
+      const card = h('details', { class: 'card', open: S.openGroups.has(g.id) || !!pending },
+        h('summary', null, h('strong', null, g.name), h('span', { class: 'muted small' }, ` · ${cur.length} medlemmar · ${flows.length} arbetsflöden`),
+          pending ? h('span', { class: 'chip changedchip' }, `${pending.added.length + pending.removed.length} osparade`) : null,
+          lock ? h('span', { class: 'chip' }, 'skrivskyddad') : null),
         g.memberError ? h('p', { class: 'error' }, `Medlemmar kunde inte läsas: ${g.memberError}`) : null,
-        h('table', { class: 'grid compact' },
-          h('thead', null, h('tr', null, h('th', null, 'Namn'), h('th', null, 'E-post'), h('th', null, 'Roll i projektet'))),
-          h('tbody', null, g.memberIds.map((e) => { const u = S.users.get(e); return h('tr', null, h('td', null, u?.name ?? e), h('td', null, e), h('td', null, u?.level != null ? levelName(u.level) : '–')); }))),
-        h('p', { class: 'small' }, h('strong', null, 'Behörigheter: '), flows.length
+        lock && S.editable ? h('p', { class: 'muted small' }, lock) : null,
+        problem ? h('p', { class: 'error' }, problem) : null,
+        h('table', { class: 'grid compact members' },
+          h('thead', null, h('tr', null, h('th', null, 'Namn'), h('th', null, 'E-post'), h('th', null, 'Roll i projektet'), h('th', null, 'I gruppen'), editableHere ? h('th', null, '') : null)),
+          h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: 5, class: 'muted' }, 'Inga medlemmar.')))),
+        addSel ? h('div', { class: 'toolbar' }, addSel) : null,
+        h('p', { class: 'small' }, h('span', { class: 'tag g' }, 'Gruppbehörigheter'), ' ', flows.length
           ? flows.map(([wf, ps]) => h('span', { class: 'chip' }, `${wf.name}: ${ps.map((p) => p.short).join(' ')}`)) : 'inga'),
-        h('button', { class: 'link', type: 'button', onclick: () => { S.filter.who = k; S.filter.wf = ''; setTab('matrix'); } }, `Visa i matrisen →`));
+        h('button', { class: 'link', type: 'button', onclick: () => { S.filter.who = k; S.filter.wf = ''; setTab('matrix'); } }, 'Ändra gruppens behörigheter →'));
+      card.addEventListener('toggle', () => { card.open ? S.openGroups.add(g.id) : S.openGroups.delete(g.id); });
+      return card;
     });
+  const info = !S.editable ? null
+    : S.memberSource !== 'group-members' ? h('p', { class: 'notice warn' }, 'Gruppmedlemskapen kunde inte läsas via StreamBIM:s group-members, så medlemmar kan bara visas här, inte ändras.')
+      : h('p', { class: 'muted small' }, 'Lägg till eller ta bort personer i en grupp. Personen får då gruppens behörigheter i alla arbetsflöden. Ändringarna hamnar i utkastet och sparas först när du granskat dem. Nya medlemmar läggs till som vanliga medlemmar, inte gruppadmin.');
   $('tab-groups').replaceChildren(
     h('div', { class: 'toolbar' }, h('input', { type: 'search', placeholder: 'Sök grupp eller person…', value: S.filter.q, oninput: (e) => { S.filter.q = e.target.value; renderGroups(); } })),
+    ...(info ? [info] : []),
     ...(cards.length ? cards : [h('p', { class: 'muted' }, 'Inga grupper.')]));
 }
 
-// ---------- C. Utkast, granskning och sparande ----------
+// ---------- E. Utkast, granskning och sparande ----------
 function renderDraftBar() {
-  const n = changeCount(S.workflows, S.draft);
+  const n = totalChanges();
   $('draftBar').hidden = !n;
   $('draftTxt').textContent = `${n} ${n === 1 ? 'ändring' : 'ändringar'} i utkastet (inte sparade)`;
 }
@@ -315,36 +447,59 @@ function changeRows() {
     ...c.removed.map((p) => ({ ...c, p, action: 'Tagit bort' })),
   ]);
 }
+function memberRows() {
+  return memberChanges(S.groups, S.mdraft).flatMap((c) => [
+    ...c.added.map((u) => ({ ...c, u, on: true, action: 'Lagt till i gruppen' })),
+    ...c.removed.map((u) => ({ ...c, u, on: false, action: 'Tagit bort ur gruppen' })),
+  ]);
+}
+const draftCsv = () => toCsv([['Typ', 'Arbetsflöde/grupp', 'Behörighet', 'Grupp/person', 'Ändring'],
+  ...changeRows().map((r) => [r.perm === 'edit' ? 'Personbehörighet' : 'Gruppbehörighet', r.workflowName, permOf(r.perm).label, pn(r.p), r.action]),
+  ...memberRows().map((r) => ['Gruppmedlem', r.groupName, '', un(r.u), r.action])]);
 
 function openReview() {
   const dlg = $('reviewDlg');
   const list = changes(S.workflows, S.draft);
-  const write = S.api.canWrite();
+  const mlist = memberChanges(S.groups, S.mdraft);
+  const checks = [list.length ? S.api.canWrite('workflows') : null, mlist.length ? S.api.canWrite('members') : null].filter(Boolean);
+  const blocked = checks.find((c) => !c.ok);
+  const problems = S.groups.map((g) => adminProblem(g, S.mdraft) || (S.mdraft[g.id] && groupLock(g))).filter(Boolean);
+  const canSave = !blocked && !problems.length && S.editable;
   const target = S.mode === 'demo' ? 'demodata i webbläsaren' : `StreamBIM, ${S.projectId === S.settings.testProject?.id ? S.settings.testProject.name : `projekt ${S.projectId}`}`;
   const confirmBox = h('input', { type: 'checkbox', id: 'confirmChk' });
-  const saveBtn = h('button', { class: 'primary', type: 'button', disabled: true }, `Spara ${changeCount(S.workflows, S.draft)} ändringar`);
-  confirmBox.addEventListener('change', () => { saveBtn.disabled = !confirmBox.checked || !write.ok || !S.editable; });
+  const saveBtn = h('button', { class: 'primary', type: 'button', disabled: true }, `Spara ${totalChanges()} ändringar`);
+  confirmBox.addEventListener('change', () => { saveBtn.disabled = !confirmBox.checked || !canSave; });
   const result = h('div', { class: 'result' });
   saveBtn.addEventListener('click', () => saveDraft(saveBtn, confirmBox, result));
   const names = (keys) => keys.map(pn).join(', ') || '–';
+  const groupPart = list.filter((c) => c.perm !== 'edit'), editPart = list.filter((c) => c.perm === 'edit');
+  const wfTable = (rows, who) => h('div', { class: 'scroll' }, h('table', { class: 'grid compact' },
+    h('thead', null, h('tr', null, h('th', null, 'Arbetsflöde'), h('th', null, 'Behörighet'), h('th', null, `Före (${who})`), h('th', null, `Efter (${who})`), h('th', null, 'Ändring'))),
+    h('tbody', null, rows.map((c) => h('tr', null, h('td', null, c.workflowName), h('td', null, permOf(c.perm).label),
+      h('td', null, names(c.before)), h('td', null, names(c.after)),
+      h('td', null, c.added.map((p) => h('div', { class: 'add' }, `+ ${pn(p)}`)), c.removed.map((p) => h('div', { class: 'del' }, `− ${pn(p)}`))))))));
   dlg.replaceChildren(h('form', { method: 'dialog', class: 'dlg' },
     h('h2', null, 'Granska ändringar'),
     h('p', { class: 'muted small' }, 'Före = det som finns i StreamBIM nu. Efter = utkastet. Inget har sparats ännu.'),
-    h('div', { class: 'scroll' }, h('table', { class: 'grid compact' },
-      h('thead', null, h('tr', null, h('th', null, 'Arbetsflöde'), h('th', null, 'Behörighet'), h('th', null, 'Före'), h('th', null, 'Efter'), h('th', null, 'Ändring'))),
-      h('tbody', null, list.map((c) => h('tr', null, h('td', null, c.workflowName), h('td', null, permOf(c.perm).label),
-        h('td', null, names(c.before)), h('td', null, names(c.after)),
-        h('td', null, c.added.map((p) => h('div', { class: 'add' }, `+ ${pn(p)}`)), c.removed.map((p) => h('div', { class: 'del' }, `− ${pn(p)}`)))))))),
-    write.ok ? null : h('p', { class: 'notice warn' }, h('strong', null, 'Kan inte sparas härifrån. '), write.reason,
-      ' Exportera utkastet och gör ändringarna i StreamBIM:s inställningar för arbetsflöden.'),
-    write.ok && S.editable ? h('label', { class: 'check confirm' }, confirmBox, ` Jag har granskat ändringarna och vill skriva dem till ${target}.`) : null,
+    groupPart.length ? [h('h3', null, h('span', { class: 'tag g' }, 'Grupper'), ' Gruppbehörigheter'), wfTable(groupPart, 'grupper')] : null,
+    editPart.length ? [h('h3', null, h('span', { class: 'tag u' }, 'Personer'), ' Redigera flödet'), wfTable(editPart, 'personer')] : null,
+    mlist.length ? [h('h3', null, 'Gruppmedlemmar'), h('div', { class: 'scroll' }, h('table', { class: 'grid compact' },
+      h('thead', null, h('tr', null, h('th', null, 'Grupp'), h('th', null, 'Före'), h('th', null, 'Ändring'))),
+      h('tbody', null, mlist.map((c) => {
+        const g = S.groups.find((x) => x.id === c.groupId);
+        return h('tr', null, h('td', null, c.groupName), h('td', { class: 'small' }, (g.memberIds ?? []).map(un).join(', ') || '–'),
+          h('td', null, c.added.map((u) => h('div', { class: 'add' }, `+ ${un(u)}`)), c.removed.map((u) => h('div', { class: 'del' }, `− ${un(u)}`))));
+      }))))] : null,
+    problems.map((p) => h('p', { class: 'notice warn' }, p)),
+    blocked ? h('p', { class: 'notice warn' }, h('strong', null, 'Kan inte sparas härifrån. '), blocked.reason,
+      ' Exportera utkastet och gör ändringarna i StreamBIM:s inställningar.') : null,
+    canSave ? h('label', { class: 'check confirm' }, confirmBox, ` Jag har granskat ändringarna och vill skriva dem till ${target}.`) : null,
     result,
     h('div', { class: 'buttons' },
-      h('button', { type: 'button', onclick: () => download(`${fileBase()}_utkast.csv`, toCsv([['Arbetsflöde', 'Behörighet', 'Grupp/användare', 'Ändring'],
-        ...changeRows().map((r) => [r.workflowName, permOf(r.perm).label, pn(r.p), r.action])]), 'text/csv;charset=utf-8') }, 'Exportera utkast (CSV)'),
+      h('button', { type: 'button', onclick: () => download(`${fileBase()}_utkast.csv`, draftCsv(), 'text/csv;charset=utf-8') }, 'Exportera utkast (CSV)'),
       h('span', { class: 'grow' }),
       h('button', { value: 'close', class: 'ghost' }, 'Stäng'),
-      write.ok && S.editable ? saveBtn : null)));
+      canSave ? saveBtn : null)));
   dlg.showModal();
 }
 
@@ -352,47 +507,125 @@ async function saveDraft(saveBtn, confirmBox, result) {
   if (!confirmBox.checked || !S.editable) return;
   saveBtn.disabled = true; confirmBox.disabled = true;
   result.replaceChildren(h('p', { class: 'muted' }, 'Sparar…'));
-  const touched = S.workflows.filter((wf) => S.draft[wf.id]);
-  const lines = [], entries = [];
-  for (const wf of touched) {
+  const lines = [], entries = [], saved = [];
+  const base = () => ({ at: now(), source: 'Widget', by: S.email, projectId: S.projectId });
+  for (const wf of S.workflows.filter((w) => S.draft[w.id])) {
     const rowsForWf = changeRows().filter((r) => r.workflowId === wf.id);
-    let outcome;
+    let outcome, ok = false;
     try {
       const res = await S.api.save(wf.id, wfAfter(wf, S.draft));
       Object.assign(wf, { permissions: res.workflow.permissions });
       const d = { ...S.draft }; delete d[wf.id]; S.draft = d;
-      outcome = S.mode === 'demo' ? 'sparad (demo)' : res.verified ? 'sparad' : `sparad, men StreamBIM visar annat för ${res.mismatch.join(', ')}`;
-      lines.push(h('div', { class: res.verified ? 'add' : 'del' }, `${wf.name}: ${outcome}`));
+      saved.push(wf.id);
+      ok = res.verified;
+      outcome = S.mode === 'demo' ? 'sparad (demo)' : res.verified ? `sparad${res.callError ? ' (kontrollerad genom omläsning)' : ''}` : `sparad, men StreamBIM visar annat för ${res.mismatch.map((p) => permOf(p).label).join(', ')}`;
     } catch (e) {
       outcome = `misslyckad: ${errText(e)}`;
-      lines.push(h('div', { class: 'del' }, `${wf.name}: ${outcome}`));
     }
-    for (const r of rowsForWf) entries.push({ at: now(), by: S.email, projectId: S.projectId, workflowName: wf.name, permLabel: permOf(r.perm).label, principalName: pn(r.p), action: r.action, result: outcome });
+    lines.push(h('div', { class: ok ? 'add' : 'del' }, `${wf.name}: ${outcome}`));
+    for (const r of rowsForWf) entries.push({ ...base(), kind: 'workflow', workflowName: wf.name, permLabel: permOf(r.perm).label, principalName: pn(r.p), action: r.action, result: outcome });
     result.replaceChildren(...lines);
   }
+  for (const c of memberChanges(S.groups, S.mdraft)) {
+    const g = S.groups.find((x) => x.id === c.groupId);
+    const desired = S.mdraft[g.id];
+    for (const r of memberRows().filter((x) => x.groupId === g.id)) {
+      let outcome, ok = false;
+      try {
+        const res = await S.api.setMember(g, r.u, r.on);
+        ok = res.verified;
+        outcome = res.verified ? `${S.mode === 'demo' ? 'sparad (demo)' : 'sparad'}${res.note && S.mode !== 'demo' ? ` (${res.note})` : ''}` : `inte genomförd: ${res.note}`;
+      } catch (e) { outcome = `misslyckad: ${errText(e)}`; }
+      lines.push(h('div', { class: ok ? 'add' : 'del' }, `${g.name}: ${r.on ? '+' : '−'} ${un(r.u)}: ${outcome}`));
+      entries.push({ ...base(), kind: 'member', workflowName: g.name, permLabel: 'Gruppmedlem', principalName: un(r.u), action: r.action, result: outcome });
+      result.replaceChildren(...lines);
+    }
+    const md = { ...S.mdraft };
+    if ([...g.memberIds].sort().join() === desired.join()) delete md[g.id];
+    S.mdraft = md;
+  }
+  rememberSaved(saved);
   appendLog(S.projectId, S.mode, entries, S.settings.logMax);
   result.append(h('p', { class: 'muted small' }, `${entries.length} rader loggade under fliken Logg.`));
   renderAll();
 }
 
-// ---------- Logg ----------
+// ---------- F. Logg: widgetens ändringar + ändringar gjorda direkt i StreamBIM ----------
+// I demoläget nollställs låtsas-StreamBIM vid varje sidladdning, så där hålls ögonblicksbilden bara i minnet.
+const persistSnapshot = () => S.mode !== 'demo';
+
+/** Jämför arbetsflödena med förra ögonblicksbilden och loggar skillnaderna som ändringar gjorda i StreamBIM. */
+function detectExternalChanges() {
+  const at = now();
+  const prev = readSnapshot(S.projectId, S.mode);
+  const partial = new Set(S.workflows.filter((w) => w.partial).map((w) => w.id));
+  const current = snapshotOf(S.workflows.filter((w) => !partial.has(w.id)));
+  const next = { ...current };
+  for (const id of partial) if (prev?.workflows?.[id]) next[id] = prev.workflows[id]; // oläst: behåll förra bilden
+  let found = [];
+  if (prev?.workflows) {
+    found = diffSnapshots(prev.workflows, next);
+    const show = (v) => (v == null || v === '' ? '–' : /^[gu]:/.test(v) ? pn(v) : `"${v}"`);
+    appendLog(S.projectId, S.mode, found.map((d) => ({
+      at, source: 'StreamBIM', kind: 'workflow', by: 'okänd (ändrat direkt i StreamBIM)', projectId: S.projectId,
+      workflowName: d.workflowName, permLabel: d.field, principalName: d.principal ? pn(d.principal) : '',
+      action: d.perm ? d.action : `${d.action}${d.before !== undefined && d.action === 'Ändrat' ? `: ${show(d.before)} → ${show(d.after)}` : ''}`,
+      result: `upptäckt, ändrat efter ${prev.at}`,
+    })), S.settings.logMax);
+  }
+  writeSnapshot(S.projectId, S.mode, { at, workflows: next }, persistSnapshot());
+  S.check = { at, prevAt: prev?.at ?? null, found: found.length, skipped: partial.size };
+}
+
+/** Efter en sparning: ta in de sparade flödena i ögonblicksbilden, så att de inte loggas en gång till som ändrade i StreamBIM. */
+function rememberSaved(ids) {
+  const snap = readSnapshot(S.projectId, S.mode);
+  if (!snap || !ids.length) return;
+  writeSnapshot(S.projectId, S.mode, { ...snap, workflows: { ...snap.workflows, ...snapshotOf(S.workflows.filter((w) => ids.includes(w.id))) } }, persistSnapshot());
+}
+
+async function recheck(btn) {
+  btn.disabled = true; btn.textContent = 'Läser…';
+  try {
+    const wf = await S.api.loadWorkflows({ refresh: true });
+    S.workflows = wf.workflows.sort(byName); S.mapping = wf.mapping;
+    detectExternalChanges();
+  } catch (e) { showError(errText(e)); }
+  renderAll();
+}
+
 function renderLog() {
-  const log = readLog(S.projectId, S.mode);
+  const all = readLog(S.projectId, S.mode);
+  const f = S.filter.log;
+  const log = all.filter((e) => f === 'all' || (f === 'streambim' ? e.source === 'StreamBIM' : f === 'widget' ? (e.source ?? 'Widget') === 'Widget' && e.kind !== 'member' : f === 'member' ? e.kind === 'member' : true));
   let armed = false;
   const clearBtn = h('button', { type: 'button', class: 'ghost' }, 'Rensa logg');
   clearBtn.addEventListener('click', () => {
     if (!armed) { armed = true; clearBtn.textContent = 'Klicka igen för att rensa'; return; }
     clearLog(S.projectId, S.mode); renderLog();
   });
+  const checkBtn = h('button', { type: 'button', class: 'primary' }, 'Leta efter ändringar i StreamBIM nu');
+  checkBtn.addEventListener('click', () => recheck(checkBtn));
+  const c = S.check;
+  const status = !c ? 'Inte kontrollerat ännu.'
+    : !c.prevAt ? `Bevakningen startade ${c.at}. Ändringar som görs direkt i StreamBIM efter det visas här nästa gång widgeten läser arbetsflödena.`
+      : `Senast kontrollerat ${c.at}, jämfört med ${c.prevAt}: ${c.found ? `${c.found} ${c.found === 1 ? 'ändring' : 'ändringar'} gjorda direkt i StreamBIM` : 'inga ändringar gjorda direkt i StreamBIM'}.${c.skipped ? ` ${c.skipped} arbetsflöden kunde inte läsas helt och jämfördes inte.` : ''}`;
   $('tab-log').replaceChildren(
+    h('p', { class: 'small' }, 'Loggen visar ändringar av arbetsflödena: dels de som sparats i widgeten, dels de som gjorts direkt i StreamBIM (behörigheter, redigerare, namn, beskrivning, förvald ansvarig, nya och borttagna flöden). Gruppmedlemskap som ändrats i widgeten loggas också.'),
+    h('p', { class: 'muted small' }, 'StreamBIM har ingen historik för arbetsflöden som går att läsa. Widgeten jämför därför med hur flödena såg ut vid förra kontrollen. För ändringar gjorda i StreamBIM syns inte vem som gjorde dem, och tiden anges som "efter" förra kontrollen. Loggen och jämförelsebilden sparas i den här webbläsaren.'),
+    h('div', { class: 'toolbar' }, checkBtn,
+      S.mode === 'demo' && S.transport?.simulateExternalChange ? h('button', { type: 'button', onclick: () => { notice(h('p', null, `Demo: ${S.transport.simulateExternalChange()} (som om någon ändrat i StreamBIM). Klicka på Leta efter ändringar.`)); } }, 'Demo: ändra något i "StreamBIM"') : null,
+      h('span', { class: 'muted small' }, status)),
     h('div', { class: 'toolbar' },
-      h('span', { class: 'muted small' }, `${log.length} ändringar. Loggen sparas i den här webbläsaren och delas inte med andra administratörer.`),
+      h('label', null, 'Visa ', h('select', { onchange: (e) => { S.filter.log = e.target.value; renderLog(); } },
+        [['all', 'Allt'], ['streambim', 'Ändrat direkt i StreamBIM'], ['widget', 'Sparat i widgeten (arbetsflöden)'], ['member', 'Gruppmedlemmar']].map(([v, t]) => h('option', { value: v, selected: f === v }, t)))),
+      h('span', { class: 'muted small' }, `${log.length} av ${all.length} rader`),
       h('span', { class: 'grow' }),
       h('button', { type: 'button', onclick: () => download(`${fileBase()}_logg.csv`, toCsv([LOG_HEAD, ...log.map(logRow)]), 'text/csv;charset=utf-8') }, 'Exportera logg (CSV)'),
       clearBtn),
     h('div', { class: 'scroll' }, h('table', { class: 'grid compact' },
       h('thead', null, h('tr', null, LOG_HEAD.map((x) => h('th', null, x)))),
-      h('tbody', null, log.length ? log.map((e) => h('tr', null, logRow(e).map((v) => h('td', null, v ?? '')))) : h('tr', null, h('td', { colspan: LOG_HEAD.length, class: 'muted' }, 'Inga ändringar ännu.'))))));
+      h('tbody', null, log.length ? log.map((e) => h('tr', { class: e.source === 'StreamBIM' ? 'ext' : null }, logRow(e).map((v) => h('td', null, v ?? '')))) : h('tr', null, h('td', { colspan: LOG_HEAD.length, class: 'muted' }, 'Inga ändringar ännu.'))))));
 }
 
 // ---------- Export ----------
@@ -405,14 +638,16 @@ function exportButtons() {
 function exportXlsx() {
   const rows = principals(S.workflows, S.groups, S.users);
   const statusNames = S.statuses.map((s) => s.name);
-  const flows = [['Arbetsflöde', 'Beskrivning', 'Förvald ansvarig', 'Ärenden', ...statusNames, 'Kopplade grupper och användare'],
+  const flows = [['Arbetsflöde', 'Beskrivning', 'Förvald ansvarig', 'Ärenden', ...statusNames, 'Grupper med behörighet', 'Kan redigera flödet'],
     ...S.workflows.map((wf) => {
       const t = S.topics.get(wf.id);
       const ok = t && t !== 'loading' && !t.error;
-      return [wf.name, wf.description, wf.defaultAssignee ? pn(wf.defaultAssignee) : '', ok ? t.total : '', ...statusNames.map((s) => (ok ? t.byStatus[s] ?? 0 : '')), linkedPrincipals(wf).map(pn).join(', ')];
+      const groups = [...new Set(GROUP_PERM_KEYS.flatMap((p) => wf.permissions[p] ?? []))];
+      return [wf.name, wf.description, wf.defaultAssignee ? pn(wf.defaultAssignee) : '', ok ? t.total : '', ...statusNames.map((s) => (ok ? t.byStatus[s] ?? 0 : '')),
+        groups.map(pn).join(', '), (wf.permissions.edit ?? []).map(pn).join(', ')];
     })];
-  const members = [['Grupp', 'Namn', 'E-post', 'Roll i projektet'],
-    ...S.groups.flatMap((g) => g.memberIds.map((e) => { const u = S.users.get(e); return [g.name, u?.name ?? e, e, u?.level != null ? levelName(u.level) : '']; }))];
+  const members = [['Grupp', 'Namn', 'E-post', 'Roll i projektet', 'Gruppadmin'],
+    ...S.groups.flatMap((g) => g.memberIds.map((id) => { const u = S.users.get(id); return [g.name, u?.name ?? id, u?.email ?? id, u?.level != null ? levelName(u.level) : '', (g.adminIds ?? []).includes(id) ? 'Ja' : '']; }))];
   const sheets = [
     { name: 'Behörigheter', rows: flatMatrix(S.workflows, rows) },
     { name: 'Arbetsflöden', rows: flows },
@@ -420,10 +655,13 @@ function exportXlsx() {
     { name: 'Logg', rows: [LOG_HEAD, ...readLog(S.projectId, S.mode).map(logRow)] },
     { name: 'Info', rows: [['Fält', 'Värde'], ['Projekt', S.projectId], ['Exporterad', now()], ['Av', S.email], ['Läge', S.mode === 'demo' ? 'Demo (påhittade data)' : 'StreamBIM'],
       ['Verifierade behörighetsfält', PERM_KEYS.filter((p) => S.mapping.verified[p]).map((p) => permOf(p).label).join(', ') || 'inga'],
+      ['Gruppbehörigheter', `${GROUP_PERMS.map((p) => p.label).join(', ')}: ges bara till grupper`],
+      ['Personbehörighet', 'Redigera flödet: ges bara till enskilda personer'],
       ['Obs', 'Behörigheter = det som finns sparat i StreamBIM. Osparade utkast ingår inte.']] },
   ];
-  const draft = changeRows();
-  if (draft.length) sheets.splice(1, 0, { name: 'Utkast (osparat)', rows: [['Arbetsflöde', 'Behörighet', 'Grupp/användare', 'Ändring'], ...draft.map((r) => [r.workflowName, permOf(r.perm).label, pn(r.p), r.action])] });
+  const draft = [...changeRows().map((r) => [r.perm === 'edit' ? 'Personbehörighet' : 'Gruppbehörighet', r.workflowName, permOf(r.perm).label, pn(r.p), r.action]),
+    ...memberRows().map((r) => ['Gruppmedlem', r.groupName, '', un(r.u), r.action])];
+  if (draft.length) sheets.splice(1, 0, { name: 'Utkast (osparat)', rows: [['Typ', 'Arbetsflöde/grupp', 'Behörighet', 'Grupp/person', 'Ändring'], ...draft] });
   download(`${fileBase()}.xlsx`, xlsx(sheets), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }
 
@@ -438,13 +676,13 @@ function renderDiag() {
   });
   const p = S.probe;
   const parts = [
-    h('p', null, 'Diagnostiken ', h('strong', null, 'läser'), ' från StreamBIM (den skriver aldrig) och visar råa svar. Använd den i Test 1, Sweco för att bekräfta endpoints och vilka fält i ett arbetsflöde som håller behörigheterna.'),
+    h('p', null, 'Diagnostiken ', h('strong', null, 'läser'), ' från StreamBIM (den skriver aldrig) och visar råa svar. Använd den i Test 1, Sweco för att bekräfta endpoints och vilka fält i ett arbetsflöde som håller behörigheterna. Stegen "Historik?" provar om StreamBIM har en historik för arbetsflöden; fel där är väntade.'),
     h('div', { class: 'toolbar' }, runBtn, p ? h('button', { type: 'button', onclick: () => download(`${fileBase()}_diagnostik.json`, JSON.stringify(p, null, 2), 'application/json') }, 'Ladda ner rapport') : null,
       p ? h('button', { type: 'button', onclick: () => navigator.clipboard?.writeText(JSON.stringify(p, null, 2)) }, 'Kopiera rapport') : null),
   ];
   if (p) {
     if (p.error) parts.push(h('p', { class: 'error' }, p.error));
-    parts.push(h('p', { class: 'small' }, `Projekt ${p.projectId} · ${p.email} · bas: ${p.base ?? 'ingen fungerade'}`));
+    parts.push(h('p', { class: 'small' }, `Projekt ${p.projectId} · ${p.email} · bas: ${p.base ?? 'ingen fungerade'} · medlemmar läses via: ${S.memberSource || '–'}`));
     parts.push(h('div', { class: 'scroll' }, h('table', { class: 'grid compact' },
       h('thead', null, h('tr', null, h('th', null, 'Steg'), h('th', null, 'Resultat'), h('th', { class: 'num' }, 'ms'), h('th', null, 'Svar'))),
       h('tbody', null, p.steps.map((s) => h('tr', null, h('td', null, s.name, h('div', { class: 'muted small mono' }, s.url)),
@@ -471,18 +709,17 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('button.perm');
   if (!b || b.disabled || !S.editable) return;
   const wf = S.workflows.find((w) => w.id === b.dataset.wf);
-  S.draft = toggle(S.draft, wf, b.dataset.perm, b.dataset.p);
-  renderAll();
+  edit(() => { S.draft = toggle(S.draft, wf, b.dataset.perm, b.dataset.p); });
 });
 for (const b of document.querySelectorAll('[data-tab]')) b.addEventListener('click', () => setTab(b.dataset.tab));
 $('reviewBtn').addEventListener('click', openReview);
-$('discardBtn').addEventListener('click', () => { S.draft = {}; renderAll(); });
+$('discardBtn').addEventListener('click', () => { S.draft = {}; S.mdraft = {}; renderAll(); });
 $('reviewDlg').addEventListener('close', () => renderAll());
 $('expandBtn').addEventListener('click', async () => {
   S.expanded = !S.expanded;
   try { await window.StreamBIM.API.setExpanded(S.expanded); } catch { /* StreamBIM stöder det inte här */ }
   $('expandBtn').textContent = S.expanded ? 'Liten panel' : 'Helskärm';
 });
-window.addEventListener('beforeunload', (e) => { if (changeCount(S.workflows, S.draft)) e.preventDefault(); });
+window.addEventListener('beforeunload', (e) => { if (totalChanges()) e.preventDefault(); });
 
 boot();

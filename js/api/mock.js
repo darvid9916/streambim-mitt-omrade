@@ -2,7 +2,9 @@
 // Hela kedjan (adapter → mapper → UI) körs alltså även i demo. Ändringar sparas bara i minnet.
 //
 // Relationsnamnen (general-access, can-close m.fl.) och sökvägen är desamma som i StreamBIM (Diagnostik i Test 1).
-// Ett fält håller både grupper och användare.
+// Som i StreamBIM:s datamodell håller ärendebehörigheterna grupper och editors användare.
+// Gruppmedlemskap är egna resurser (group-members). POST och DELETE beter sig som live: ändringen görs, men
+// svaret (201/204) kommer fram som ett fel, eftersom makeApiRequest bara släpper igenom 200.
 // Alla personer och e-postadresser är påhittade (example.com), eftersom GitHub Pages är publikt.
 
 const PROJECT = '5364';
@@ -22,7 +24,9 @@ const PEOPLE = [
   ['el2@example.com', 'Greta Elektriker', 10, ['1', '5']],
   ['vent@example.com', 'Hugo Ventilation', 10, ['1', '6']],
   ['besiktning@example.com', 'Ida Besiktning', 10, ['1', '7']],
+  ['konsult@example.com', 'Jonas Konsult', 10, ['1']],
 ];
+const READ_ONLY_GROUPS = ['1']; // @Project: projektets automatiska grupp
 const STATUSES = [['2000', 'open'], ['2001', 'done'], ['2002', 'closed'], ['2003', 'not-relevant']];
 
 // [id, namn, beskrivning, förvald ansvarig, behörigheter, antal ärenden]
@@ -31,16 +35,16 @@ const WORKFLOWS = [
     general: ['1'], assign: ['2', '4'], assignee: ['4', '5', '6'], comment: ['1'], close: ['2', '4'], priority: ['2', '4'], cost: ['4'], edit: ['u:bim@example.com'],
   }, 137],
   ['9002', 'Egenkontroll EL', 'Egenkontroller för elentreprenaden', ['g', '5'], {
-    general: ['4', '5'], assign: ['4'], assignee: ['5'], comment: ['2', '4', '5'], close: ['4'], priority: ['4'], cost: [], edit: ['2'],
+    general: ['4', '5'], assign: ['4'], assignee: ['5'], comment: ['2', '4', '5'], close: ['4'], priority: ['4'], cost: [], edit: ['u:bim@example.com', 'u:platschef@example.com'],
   }, 64],
   ['9003', 'Frågor till projektering (RFI)', 'Frågor från produktion till projektörer', ['g', '2'], {
-    general: ['2', '3', '4', '5', '6'], assign: ['2'], assignee: ['2', '3'], comment: ['2', '3', '4', '5', '6'], close: ['2'], priority: ['2'], cost: [], edit: ['2'],
+    general: ['2', '3', '4', '5', '6'], assign: ['2'], assignee: ['2', '3'], comment: ['2', '3', '4', '5', '6'], close: ['2'], priority: ['2'], cost: [], edit: ['u:bim@example.com'],
   }, 212],
   ['9004', 'Skyddsronder', 'Arbetsmiljö, skyddsronder', ['g', '4'], {
-    general: ['4'], assign: ['4'], assignee: ['4', '5', '6'], comment: ['4', '5', '6'], close: ['4'], priority: ['4'], cost: [], edit: ['4'],
+    general: ['4'], assign: ['4'], assignee: ['4', '5', '6'], comment: ['4', '5', '6'], close: ['4'], priority: ['4'], cost: [], edit: ['u:platschef@example.com'],
   }, 18],
   ['9005', 'Besiktningsanmärkningar', 'Anmärkningar från slutbesiktning', ['g', '7'], {
-    general: ['3', '7'], assign: ['7'], assignee: ['5', '6'], comment: ['3', '4', '7'], close: ['7'], priority: ['7'], cost: ['3'], edit: ['2', 'u:besiktning@example.com'],
+    general: ['3', '7'], assign: ['7'], assignee: ['5', '6'], comment: ['3', '4', '7'], close: ['7'], priority: ['7'], cost: ['3'], edit: ['u:bim@example.com', 'u:besiktning@example.com'],
   }, 0],
 ];
 const FIELD = {
@@ -70,7 +74,14 @@ function buildDb() {
         relationships: { workflow: { data: { type: 'workflows', id: wfId } }, status: { data: { type: 'statuses', id: status } } } });
     }
   }
-  return { workflows, topics };
+  // Gruppadmin: Alva Admin i sina grupper, annars gruppens första medlem.
+  const memberships = [];
+  let mid = 7000;
+  for (const [gid] of GROUPS) {
+    const members = PEOPLE.filter((x) => x[3].includes(gid));
+    members.forEach(([email], i) => memberships.push({ id: String(mid++), groupId: gid, userId: email, isAdmin: email === 'admin@example.com' || (i === 0 && !members.some((m) => m[0] === 'admin@example.com')) }));
+  }
+  return { workflows, topics, memberships, nextMemberId: mid };
 }
 
 export function mockTransport({ role = 'admin', latency = 120 } = {}) {
@@ -100,11 +111,30 @@ export function mockTransport({ role = 'admin', latency = 120 } = {}) {
         return { data: structuredClone(wf) };
       }
     }
-    if (rest === '/groups') return page(GROUPS.map(([id, name]) => ({ type: 'groups', id, attributes: { name },
-      relationships: { 'group-members': { data: PEOPLE.filter((x) => x[3].includes(id)).map((x) => ({ type: 'users', id: x[0] })) } } })), q);
+    if (rest === '/groups') return page(GROUPS.map(([id, name]) => ({ type: 'groups', id, attributes: { name, 'is-read-only': READ_ONLY_GROUPS.includes(id), 'is-imported': false },
+      relationships: { 'group-members': { data: db.memberships.filter((m) => m.groupId === id).map((m) => ({ type: 'group-members', id: m.id })) } } })), q);
     if (rest === '/users') {
       const ids = JSON.parse(q.get('filter[groups]') ?? '[]');
-      return page(PEOPLE.filter((p) => !ids.length || p[3].some((g) => ids.includes(g))).map(userRes), q);
+      const inGroups = (email) => db.memberships.some((m) => m.userId === email && ids.includes(m.groupId));
+      return page(PEOPLE.filter((p) => !ids.length || inGroups(p[0])).map(userRes), q);
+    }
+    const memberRes = (m) => ({ type: 'group-members', id: m.id, attributes: { 'is-admin': m.isAdmin },
+      relationships: { group: { data: { type: 'groups', id: m.groupId } }, user: { data: { type: 'users', id: m.userId } } } });
+    if (rest === '/group-members' && method === 'GET') return page(db.memberships.map(memberRes), q);
+    if (rest === '/group-members' && method === 'POST') {
+      const rel = body?.data?.relationships ?? {};
+      const m = { id: String(db.nextMemberId++), groupId: rel.group?.data?.id, userId: rel.user?.data?.id, isAdmin: !!body?.data?.attributes?.['is-admin'] };
+      if (!GROUPS.some(([id]) => id === m.groupId) || !PEOPLE.some((x) => x[0] === m.userId)) throw new Error('422 ogiltig grupp eller användare');
+      if (READ_ONLY_GROUPS.includes(m.groupId)) throw new Error('403 gruppen är skrivskyddad');
+      db.memberships.push(m);
+      throw new DOMException('Failed to execute postMessage (HTTP 201)', 'DataCloneError');
+    }
+    if ((m = rest.match(/^\/group-members\/([^/]+)$/)) && method === 'DELETE') {
+      const i = db.memberships.findIndex((x) => x.id === m[1]);
+      if (i < 0) throw new Error('404 group-member');
+      if (READ_ONLY_GROUPS.includes(db.memberships[i].groupId)) throw new Error('403 gruppen är skrivskyddad');
+      db.memberships.splice(i, 1);
+      throw new DOMException('Failed to execute postMessage (HTTP 204)', 'DataCloneError');
     }
     if ((m = rest.match(/^\/project-members\/(.+)$/))) {
       const email = m[1].slice(PROJECT.length + 1);
@@ -121,5 +151,15 @@ export function mockTransport({ role = 'admin', latency = 120 } = {}) {
     throw new Error(`404 ${method} ${rest}`);
   }
 
-  return { mode: 'demo', request, projectId: async () => PROJECT, email: async () => me };
+  /** Demo: låtsas att någon ändrar ett arbetsflöde direkt i StreamBIM (för att visa loggen). Returnerar en beskrivning. */
+  function simulateExternalChange() {
+    const wf = db.workflows[Math.floor(Math.random() * db.workflows.length)];
+    const rel = wf.relationships['can-comment'];
+    const g = GROUPS[Math.floor(Math.random() * GROUPS.length)][0];
+    const i = rel.data.findIndex((d) => d.id === g);
+    if (i >= 0) rel.data.splice(i, 1); else rel.data.push({ type: 'groups', id: g });
+    return `${wf.attributes.name}: Kommentera ${i >= 0 ? 'borttaget för' : 'tillagt för'} grupp ${g}`;
+  }
+
+  return { mode: 'demo', request, simulateExternalChange, projectId: async () => PROJECT, email: async () => me };
 }

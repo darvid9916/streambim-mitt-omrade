@@ -97,3 +97,33 @@ dialog::backdrop { background: rgba(0,0,0,.5); }
 .dlg .buttons { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 .dlg .confirm { white-space: normal; margin-top: 10px; font-weight: 600; }
 .result { margin-top: 8px; }
+
+/* Grupp- och personbehörigheter hålls isär: blå = grupper, lila = personer. */
+:root { --g: #3d8bfd; --u: #a371f7; }
+@media (min-width: 720px) { :root { --g: #1f6feb; --u: #8250df; } }
+.tag { display: inline-block; border-radius: 4px; padding: 0 6px; font-size: 11px; font-weight: 600; color: #fff; vertical-align: 1px; }
+.tag.g { background: var(--g); }
+.tag.u { background: var(--u); }
+.scope { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin: 4px 0 8px; background: var(--panel); font-size: 12px; display: grid; gap: 4px; }
+.scope-row { display: flex; gap: 8px; align-items: baseline; opacity: .75; }
+.scope-row.active { opacity: 1; }
+.scope-row .tag { flex: none; min-width: 62px; text-align: center; }
+.matrix th.band { font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
+.matrix th.band.g { color: var(--g); border-bottom: 2px solid var(--g); }
+.matrix th.band.u { color: var(--u); border-bottom: 2px solid var(--u); }
+.matrix .sep { border-left: 2px solid var(--u); }
+.vmark { color: var(--on); font-weight: 700; }
+button.perm.legacy.on { background: var(--del); border-color: var(--del); }
+.chip.person { border: 1px solid var(--u); padding: 1px 4px 1px 8px; margin: 2px 4px 2px 0; display: inline-flex; gap: 4px; align-items: center; }
+.chip.added { outline: 2px solid var(--changed); color: var(--add); }
+.chip.removed { outline: 2px solid var(--changed); text-decoration: line-through; opacity: .7; }
+.chip.legacy { border-color: var(--del); }
+.chip.changedchip { background: var(--changed); color: #000; margin-left: 6px; }
+.chip .x { border: 0; background: none; padding: 0 3px; color: var(--muted); font-size: 13px; line-height: 1; }
+.chip .x:hover { color: var(--del); }
+select.add-person { margin-top: 4px; max-width: 100%; }
+button.small { padding: 1px 8px; font-size: 11px; }
+.members tr.added td { color: var(--add); }
+.members tr.removed td { text-decoration: line-through; opacity: .6; }
+.members .c { text-align: right; }
+tr.ext td { background: var(--warn-bg); }

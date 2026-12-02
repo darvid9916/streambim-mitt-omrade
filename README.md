@@ -2,11 +2,12 @@
 
 Adminverktyg för projektets arbetsflöden i StreamBIM:
 
-- **Överblick:** alla arbetsflöden med förvald ansvarig, antal ärenden, ärenden per status och kopplade grupper.
-- **Behörigheter:** en matris med grupper och arbetsflöden. Filtrera på grupp ("vad får grupp X göra?"), användare (direkt och via grupper) eller arbetsflöde ("vem får göra vad i flöde Y?").
-- **Grupper:** medlemmar, deras roll i projektet och gruppens behörigheter.
-- **Redigering:** projektadmin och högre kan klicka i matrisen. Ändringarna samlas i ett utkast och visas före/efter. De skrivs till StreamBIM först efter en bekräftelse. Andra roller ser en skrivskyddad vy.
-- **Logg och export:** varje sparad ändring loggas (vem, när, vad, resultat). Allt kan exporteras till Excel (behörigheter, arbetsflöden, medlemmar, logg) eller CSV.
+- **Överblick:** alla arbetsflöden med förvald ansvarig, antal ärenden, ärenden per status, grupper med behörighet och personer som kan redigera flödet.
+- **Gruppbehörigheter:** en matris med grupper och arbetsflöden för de sju ärendebehörigheterna (Allmän, Tilldela, Ansvarig, Kommentera, Stänga, Prioritet, Kostnad). **De ges bara till grupper.** Filtrera på grupp ("vad får grupp X göra?"), person (vad hen får via sina grupper) eller arbetsflöde ("vilka grupper får göra vad i flöde Y?").
+- **Redigera flöde:** vilka personer som får redigera varje arbetsflöde (mall och behörigheter). **Den rätten ges bara till enskilda personer**, aldrig till grupper.
+- **Grupper:** medlemmar, deras roll i projektet och gruppens behörigheter. Projektadmin kan **lägga till och ta bort personer** i grupper.
+- **Redigering:** projektadmin och högre kan ändra behörigheter och gruppmedlemmar. Ändringarna samlas i ett utkast och visas före/efter. De skrivs till StreamBIM först efter en bekräftelse. Andra roller ser en skrivskyddad vy.
+- **Logg och export:** loggen visar ändringar av arbetsflödena, både de som sparats i widgeten (vem, när, vad, resultat) och de som gjorts **direkt i StreamBIM** (upptäckta genom jämförelse, se nedan). Gruppmedlemskap som ändrats i widgeten loggas också. Allt kan exporteras till Excel (behörigheter, arbetsflöden, medlemmar, logg) eller CSV.
 - **Diagnostik:** läser och visar StreamBIM:s råa svar, för att verifiera endpoints och fältnamn. Den skriver aldrig.
 
 Widgeten är statisk (HTML och JavaScript, inget byggsteg, inga beroenden) och körs på GitHub Pages.
@@ -21,28 +22,53 @@ Verifierat med fliken Diagnostik i Test 1, Sweco, 2026-12-01 (bara läsning):
 | Lista arbetsflöden | ✅ `GET /workflows?filter[accessible]=true` | Verifierat (11 i Test 1) |
 | Läsa ett arbetsflöde med behörigheter | ✅ `GET /workflows/{id}` | Verifierat, fälten i tabellen nedan |
 | **Ändra behörigheter** | ❓ `PATCH /workflows/{id}` | **Inte provat.** README för widget-API:t nämner bara GET, POST, PUT och DELETE. Provas i Test 1 först efter godkännande |
-| Grupper | ✅ `GET /groups` | Verifierat (11 i Test 1). Varje grupp har relationen `group-members` |
-| Användare i en grupp | ✅ `GET /users?filter[groups]=["id"]` | Anropet fungerar; ännu bara provat på en tom grupp |
+| Grupper | ✅ `GET /groups` | Verifierat (11 i Test 1). Varje grupp har relationen `group-members`, och attributen `is-read-only` och `is-imported` |
+| Användare i en grupp | ✅ `GET /users?filter[groups]=["id"]` | Anropet fungerar; används nu bara som reserv |
+| Alla användare och gruppmedlemskap | ❓ `GET /users`, `GET /group-members` | Så läser StreamBIM:s egen app (`store.findAll`). Ett medlemskap = `{ group, user, is-admin }`. **Inte provat i Test 1 ännu** |
+| **Lägga till / ta bort person i grupp** | ❓ `POST /group-members`, `DELETE /group-members/{id}` | Som StreamBIM:s app (`rendrao/components/edit-group`). Svaren är 201/204, som `makeApiRequest` inte släpper igenom, så widgeten läser alltid tillbaka och kontrollerar. **Inte provat** |
 | Min roll i projektet | ✅ `GET /project-members/{projekt}-{e-post}` → `privilege-level` | Verifierat (20 = projektadmin) |
 | Ärendestatusar | ✅ `GET /topic-statuses` | Verifierat: 4 statusar med engelska namn (t.ex. `open`), visas på svenska |
 | Ärenden per arbetsflöde | ✅ `GET /topics?filter[workflow]=…` → `meta.total` | Anropet fungerar; provat på ett flöde utan ärenden |
 | Steg per arbetsflöde | ❌ finns inte | Status är gemensam för projektet och behörigheter gäller hela flödet |
 | Se, skapa, redigera var för sig | ⚠️ inte separat | Ingår alla i `general-access` |
 | **Godkänna (sätta som klar)** | ❌ **ingen egen lista i API:t** | StreamBIM:s guide nämner "Can set as done", men arbetsflödet har inget sådant fält i API:t. Visas därför inte i matrisen |
+| Historik för arbetsflöden | ❌ finns inte i StreamBIM:s app | Ingen audit-/historikresurs används av appen (`rendrao-*.js`, 2026-12-02). Diagnostik provar ändå några gissade adresser (`historyProbe` i `config/api.json`) |
 | Delad ändringslogg | ❌ ingen lämplig plats i API:t | Loggen sparas i adminens webbläsare och följer med i exporten |
 
-Behörighetsfälten i ett arbetsflöde (`config/api.json` → `permissionFields`). Varje fält kan innehålla både grupper (`groups`) och användare (`users`):
+Behörighetsfälten i ett arbetsflöde (`config/api.json` → `permissionFields`). I StreamBIM:s datamodell (`rendrao/models/workflow`) är de sju ärendebehörigheterna listor med **grupper** och `editors` en lista med **användare**. Widgeten följer samma uppdelning: den ger aldrig en grupp rätt att redigera flödet eller en person en ärendebehörighet. En äldre post av fel slag (om API:t någon gång har fått en) visas i rött och kan bara tas bort.
 
-| StreamBIM-fält | Widgeten | Kort |
-|---|---|---|
-| `general-access` | Allmän åtkomst (se, skapa, redigera) | Allm |
-| `can-edit-assigned-to-and-due-date` | Tilldela (ansvarig och tidsfrist) | Tilld |
-| `can-be-assigned` | Kan bli ansvarig | Ansv |
-| `can-comment` | Kommentera | Komm |
-| `can-close` | Stänga | Stäng |
-| `can-set-priority` | Sätta prioritet | Prio |
-| `can-set-cost` | Sätta kostnad | Kost |
-| `editors` | Redigera flödet | Red |
+| StreamBIM-fält | Widgeten | Kort | Ges till |
+|---|---|---|---|
+| `general-access` | Allmän åtkomst (se, skapa, redigera) | Allm | grupper |
+| `can-edit-assigned-to-and-due-date` | Tilldela (ansvarig och tidsfrist) | Tilld | grupper |
+| `can-be-assigned` | Kan bli ansvarig | Ansv | grupper |
+| `can-comment` | Kommentera | Komm | grupper |
+| `can-close` | Stänga | Stäng | grupper |
+| `can-set-priority` | Sätta prioritet | Prio | grupper |
+| `can-set-cost` | Sätta kostnad | Kost | grupper |
+| `editors` | Redigera flödet | Red | personer |
+
+## Gruppmedlemmar
+
+Under fliken Grupper kan projektadmin lägga till och ta bort personer. Ändringarna hamnar i samma utkast som behörigheterna och sparas efter granskning. Regler, som i StreamBIM:s egen app:
+
+- skrivskyddade och importerade grupper (`is-read-only`, `is-imported`) kan inte ändras här;
+- en grupp måste ha minst en gruppadmin kvar;
+- nya medlemmar läggs till som vanliga medlemmar (`is-admin: false`).
+
+Efter varje tillägg eller borttagning läses gruppens medlemmar om, och bara det StreamBIM visar räknas som sparat.
+
+## Logg: ändringar gjorda direkt i StreamBIM
+
+StreamBIM har ingen historik för arbetsflöden som widgeten kan läsa. Widgeten sparar därför en ögonblicksbild av alla arbetsflöden (behörigheter, redigerare, namn, beskrivning, förvald ansvarig) i webbläsaren, och jämför vid varje inläsning eller när man klickar **Leta efter ändringar i StreamBIM nu**. Skillnader loggas med källan "StreamBIM":
+
+- vem som gjorde ändringen syns inte;
+- tiden är ett intervall: ändrat efter förra kontrollen, upptäckt vid den här;
+- widgetens egna sparningar tas in i ögonblicksbilden direkt, så de loggas inte två gånger;
+- ett arbetsflöde som inte kunde läsas helt jämförs inte, för att undvika falska ändringar;
+- bara arbetsflöden bevakas, inte ärenden eller annat i StreamBIM.
+
+Loggen och ögonblicksbilden finns i den webbläsare där widgeten öppnas. Bevakningen startar första gången widgeten öppnas i en webbläsare.
 
 ## Säkerhetsspärrar för skrivning
 
@@ -54,7 +80,7 @@ Widgeten skriver till StreamBIM bara när **alla** följande villkor är uppfyll
 4. Användaren är projektadmin eller högre (`editMinLevel`: 20).
 5. Användaren har granskat före/efter och kryssat i bekräftelsen.
 
-Efter varje sparning läses arbetsflödet tillbaka och jämförs med utkastet. Om StreamBIM visar något annat loggas det, och ändringen räknas inte som sparad.
+Samma spärrar gäller gruppmedlemmar (utom villkor 3). Efter varje sparning läses arbetsflödet eller gruppen tillbaka och jämförs med utkastet. Om StreamBIM visar något annat loggas det, och ändringen räknas inte som sparad. `makeApiRequest` släpper bara igenom HTTP 200, så ett fel från själva anropet tolkas inte som misslyckat förrän omläsningen visat det.
 
 ## Filstruktur
 
@@ -67,7 +93,7 @@ js/jsonapi.js               JSON:API ↔ datamodell, hittar behörighetsfält, b
 js/api/streambim.js         API-lagret: alla anrop, spärrar och diagnostik
 js/api/transport.js         live: StreamBIM.API.makeApiRequest
 js/api/mock.js              demo: låtsas-StreamBIM med samma adresser och påhittade data
-js/log.js                   ändringslogg (localStorage)
+js/log.js                   ändringslogg och ögonblicksbild för att upptäcka ändringar i StreamBIM (localStorage)
 js/xlsx.js                  egen .xlsx-export utan beroenden (från Filter-widgeten)
 config/api.json             endpoints och behörighetsfält, byts här utan att röra koden
 config/settings.json        version, skrivspärrar, testprojekt, rollgräns
@@ -79,18 +105,21 @@ tests/                      tester med node
 
 ```
 Arbetsflöde  { id, name, description, type, defaultAssignee, permissions: { [behörighet]: Principal[] } }
-Grupp        { id, name, memberIds: e-post[] }
-Användare    { email, name, level }            level = privilege-level (10 användare, 15 workflows admin, 20 projektadmin …)
-Principal    'g:<grupp-id>' | 'u:<e-post>'     StreamBIM kan ge rättigheter till grupper och enskilda användare
-Behörighet   general | assign | assignee | comment | close | priority | cost | edit
+Grupp        { id, name, memberIds: användar-id[], adminIds, memberships: { [användar-id]: group-member-id }, readOnly, imported }
+Användare    { id, email, name, level }        id = användarens id i StreamBIM (normalt e-post)
+Principal    'g:<grupp-id>' | 'u:<användar-id>'
+Behörighet   general | assign | assignee | comment | close | priority | cost   → grupper
+             edit                                                              → personer
 Utkast       { [arbetsflödes-id]: { [behörighet]: Principal[] } }   bara ändrade, med önskat läge
+Medlemsutkast { [grupp-id]: användar-id[] }                         bara ändrade grupper, med önskad medlemslista
 Ändring      { arbetsflöde, behörighet, före, efter, tillagda, borttagna }
-Loggrad      { tid, av, projekt, arbetsflöde, behörighet, grupp/användare, ändring, resultat }
+Ögonblicksbild { at, workflows: { [id]: { name, description, defaultAssignee, permissions } } }
+Loggrad      { tid, källa (Widget/StreamBIM), av, projekt, arbetsflöde/grupp, behörighet/fält, grupp/användare, ändring, resultat }
 ```
 
 ## Prova och testa
 
-Demoläge: `index.html?mock=1`, eller `?mock=1&roll=anvandare` för den skrivskyddade vyn. Demoläget startar också automatiskt när sidan inte är inbäddad i StreamBIM. Det använder samma API-lager som live, mot en låtsas-server med påhittade personer (`example.com`).
+Demoläge: `index.html?mock=1`, eller `?mock=1&roll=anvandare` för den skrivskyddade vyn. Under Logg finns en demoknapp som ändrar något i låtsas-StreamBIM, så att man kan se hur en ändring gjord direkt i StreamBIM loggas. Demoläget startar också automatiskt när sidan inte är inbäddad i StreamBIM. Det använder samma API-lager som live, mot en låtsas-server med påhittade personer (`example.com`).
 
 ```
 python -m http.server 8000      → http://localhost:8000/?mock=1

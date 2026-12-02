@@ -5,7 +5,7 @@
 // - tom lista betyder "okänt": då föreslår suggest() ett fält utifrån namnet, och widgeten märker det som overifierat;
 // - fliken Diagnostik visar alla fält i ett riktigt arbetsflöde, så att mappningen kan bekräftas.
 
-import { PERM_KEYS, pkey, parsePkey } from './model.js';
+import { PERM_KEYS, pkey, parsePkey, allowedFor } from './model.js';
 
 export const rows = (doc) => (Array.isArray(doc?.data) ? doc.data : doc?.data ? [doc.data] : []);
 export const attr = (r, ...names) => {
@@ -15,14 +15,37 @@ export const attr = (r, ...names) => {
 const relData = (r, name) => r?.relationships?.[name]?.data;
 
 export function mapGroup(r) {
-  return { id: String(r.id), name: String(attr(r, 'name', 'title') ?? `Grupp ${r.id}`), memberIds: [] };
+  return {
+    id: String(r.id), name: String(attr(r, 'name', 'title') ?? `Grupp ${r.id}`), memberIds: [], adminIds: [], memberships: {},
+    readOnly: r?.attributes?.['is-read-only'] === true, imported: r?.attributes?.['is-imported'] === true,
+  };
 }
 
+// Användarens id i StreamBIM är det som står i relationerna (editors, group-members). Det är normalt e-postadressen.
 export function mapUser(r) {
-  const email = String(attr(r, 'email', 'username') ?? r.id);
-  const name = attr(r, 'full-name', 'name') ?? [attr(r, 'given-name'), attr(r, 'family-name')].filter(Boolean).join(' ');
-  return { email, name: String(name || email), level: attr(r, 'privilege-level') ?? null };
+  const id = String(r.id);
+  const email = String(attr(r, 'email', 'username') ?? id);
+  const name = attr(r, 'full-name', 'name') ?? [attr(r, 'first-name', 'given-name'), attr(r, 'last-name', 'family-name')].filter(Boolean).join(' ');
+  return { id, email, name: String(name || email), level: attr(r, 'privilege-level') ?? null, inactive: attr(r, 'inactive') === true || attr(r, 'expired') === true };
 }
+
+/** group-members-resurs → { id, groupId, userId, isAdmin } (StreamBIM: rendrao/models/group-member). */
+export function mapGroupMember(r) {
+  return {
+    id: String(r.id),
+    groupId: relData(r, 'group')?.id != null ? String(relData(r, 'group').id) : null,
+    userId: relData(r, 'user')?.id != null ? String(relData(r, 'user').id) : null,
+    isAdmin: r?.attributes?.['is-admin'] === true,
+  };
+}
+
+/** POST-kropp för att lägga till en person i en grupp, som StreamBIM:s egen app gör det. */
+export const memberBody = (groupId, userId) => ({
+  data: {
+    type: 'group-members', attributes: { 'is-admin': false },
+    relationships: { group: { data: { type: 'groups', id: String(groupId) } }, user: { data: { type: 'users', id: String(userId) } } },
+  },
+});
 
 // StreamBIM returnerar statusnamnen på engelska (t.ex. "open").
 const STATUS_SV = { open: 'Öppen', 'in-progress': 'Pågående', inprogress: 'Pågående', done: 'Klar', closed: 'Stängd', 'not-relevant': 'Inte relevant', notrelevant: 'Inte relevant' };
@@ -120,6 +143,8 @@ export function patchBody(r, wf, after, mapping) {
   for (const perm of PERM_KEYS) {
     const before = wf.permissions[perm] ?? [], next = after[perm] ?? [];
     if (before.length === next.length && before.every((p) => next.includes(p))) continue;
+    const wrong = next.filter((p) => !before.includes(p) && !allowedFor(perm, parsePkey(p).kind));
+    if (wrong.length) throw new Error(perm === 'edit' ? `Redigera flödet ges bara till personer, inte grupper (${wrong.join(', ')}).` : `"${perm}" ges bara till grupper, inte personer (${wrong.join(', ')}).`);
     const fields = mapping.fields[perm] ?? [];
     if (!fields.length) throw new Error(`Fältet för "${perm}" är okänt. Kör Diagnostik och fyll i config/api.json.`);
     const typeOf = (field, kind) => {

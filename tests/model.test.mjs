@@ -1,6 +1,6 @@
 // Kör: node tests/model.test.mjs
 import assert from 'node:assert/strict';
-import { toggle, changes, changeCount, has, isChanged, wfAfter, principals, userRights, flatMatrix, toCsv, canEdit } from '../js/model.js';
+import { toggle, changes, changeCount, has, isChanged, wfAfter, principals, userRights, flatMatrix, toCsv, canEdit, allowedFor, GROUP_PERM_KEYS, toggleMember, memberChanges, memberChangeCount, membersOf, adminProblem, groupLock, snapshotOf, diffSnapshots } from '../js/model.js';
 
 const wf = { id: '1', name: 'Avvikelser', permissions: { general: ['g:1'], close: ['g:2', 'u:a@x.se'] } };
 const wf2 = { id: '2', name: 'RFI', permissions: { comment: ['g:2'] } };
@@ -47,4 +47,37 @@ assert.equal(toCsv([['a;b', 'c"d'], [1, null]]), '﻿"a;b";"c""d"\r\n1;\r\n');
 assert.equal(canEdit(20), true);
 assert.equal(canEdit(15), false);
 assert.equal(canEdit(null), false);
+// grupper får bara gruppbehörigheter, personer bara Redigera flödet
+assert.deepEqual(GROUP_PERM_KEYS, ['general', 'assign', 'assignee', 'comment', 'close', 'priority', 'cost']);
+assert.ok(allowedFor('close', 'g') && !allowedFor('close', 'u') && allowedFor('edit', 'u') && !allowedFor('edit', 'g'));
+assert.throws(() => toggle({}, wf, 'edit', 'g:1'), /bara till enskilda personer/);
+assert.throws(() => toggle({}, wf, 'general', 'u:b@x.se'), /bara till grupper/);
+assert.deepEqual(toggle({}, wf, 'edit', 'u:b@x.se'), { 1: { edit: ['u:b@x.se'] } });
+assert.deepEqual(toggle({}, wf, 'close', 'u:a@x.se'), { 1: { close: ['g:2'] } }, 'äldre felaktig post kan tas bort');
+
+// gruppmedlemmar i utkastet
+const g = { id: '5', name: '@EL', memberIds: ['b@x.se', 'a@x.se'], adminIds: ['a@x.se'] };
+let md = toggleMember({}, g, 'c@x.se', true);
+assert.deepEqual(membersOf(g, md), ['a@x.se', 'b@x.se', 'c@x.se']);
+md = toggleMember(md, g, 'b@x.se', false);
+assert.deepEqual(memberChanges([g], md), [{ groupId: '5', groupName: '@EL', added: ['c@x.se'], removed: ['b@x.se'] }]);
+assert.equal(memberChangeCount([g], md), 2);
+assert.deepEqual(toggleMember(toggleMember({}, g, 'c@x.se', true), g, 'c@x.se', false), {}, 'tillbaka till original');
+assert.equal(adminProblem(g, md), '');
+assert.match(adminProblem(g, toggleMember({}, g, 'a@x.se', false)), /minst en gruppadmin/);
+assert.match(groupLock({ readOnly: true }), /skrivskyddad/);
+assert.equal(groupLock({}), '');
+
+// ögonblicksbilder → ändringar gjorda direkt i StreamBIM
+const s1 = snapshotOf([{ ...wf, description: '', defaultAssignee: 'g:1', permissions: { ...wf.permissions, edit: ['u:a@x.se'] } }, { ...wf2, description: 'x' }]);
+const s2 = snapshotOf([{ ...wf, name: 'Avvikelser 2', description: '', defaultAssignee: 'g:2', permissions: { general: ['g:1', 'g:3'], close: ['g:2'], edit: ['u:b@x.se'] } },
+  { id: '3', name: 'Ny', description: '', permissions: {} }]);
+assert.deepEqual(diffSnapshots(s1, s1), []);
+const brief = diffSnapshots(s1, s2).map((d) => `${d.workflowName}|${d.field}|${d.principal ?? ''}|${d.action}`);
+assert.deepEqual(brief, [
+  'Avvikelser 2|Namn||Ändrat', 'Avvikelser 2|Förvald ansvarig||Ändrat',
+  'Avvikelser 2|Allmän åtkomst|g:3|Lagt till', 'Avvikelser 2|Stänga|u:a@x.se|Tagit bort',
+  'Avvikelser 2|Redigera flödet|u:b@x.se|Lagt till', 'Avvikelser 2|Redigera flödet|u:a@x.se|Tagit bort',
+  'Ny|Arbetsflöde||Nytt arbetsflöde', 'RFI|Arbetsflöde||Borttaget arbetsflöde',
+]);
 console.log('model: ok');

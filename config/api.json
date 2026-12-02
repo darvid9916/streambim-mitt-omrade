@@ -9,6 +9,10 @@
     "workflow": "{base}/workflows/{id}",
     "groups": "{base}/groups?page[limit]=500&page[skip]=0",
     "groupUsers": "{base}/users?filter[groups]={groupIds}&page[limit]=500&page[skip]=0",
+    "users": "{base}/users?page[limit]={limit}&page[skip]={skip}",
+    "groupMembers": "{base}/group-members?page[limit]={limit}&page[skip]={skip}",
+    "groupMemberCreate": "{base}/group-members",
+    "groupMember": "{base}/group-members/{id}",
     "member": "{base}/project-members/{memberId}",
     "topicStatuses": "{base}/topic-statuses?page[limit]=500&page[skip]=0",
     "topics": "{base}/topics?filter[workflow]={id}&page[limit]={limit}&page[skip]={skip}"
@@ -18,7 +22,7 @@
     "pageSize": 500,
     "maxPerWorkflow": 5000
   },
-  "_permissionFields": "Relationsfält i ett arbetsflöde som håller varje behörighet. Namnen är lästa ur Test 1, Sweco (Diagnostik 2026-12-01). Varje fält kan innehålla både grupper och användare. Tom lista = okänt: widgeten föreslår ett fält och märker behörigheten som overifierad.",
+  "_permissionFields": "Relationsfält i ett arbetsflöde som håller varje behörighet (Diagnostik i Test 1, Sweco, 2026-12-01). I StreamBIM:s datamodell är editors en lista med användare och övriga sju listor med grupper. Tom lista = okänt: widgeten föreslår ett fält och märker behörigheten som overifierad.",
   "permissionFields": {
     "general": [
       "general-access"
@@ -44,5 +48,17 @@
     "edit": [
       "editors"
     ]
-  }
+  },
+  "_endpoints": "users och group-members läses som StreamBIM:s egen app gör (store.findAll). Att lägga till en person i en grupp = POST group-members, att ta bort = DELETE group-members/{id} (rendrao/components/edit-group). Svaren är 201/204, som makeApiRequest inte släpper igenom (bara 200), så widgeten läser alltid tillbaka och kontrollerar.",
+  "pageSize": 500,
+  "_historyProbe": "Adresser som Diagnostik provar (bara GET) för att se om StreamBIM har historik för arbetsflöden. StreamBIM:s egen app använder ingen sådan (2026-12-02), så loggen jämför i stället ögonblicksbilder.",
+  "historyProbe": [
+    "{base}/workflows/{id}/changes",
+    "{base}/workflows/{id}/history",
+    "{base}/changes?filter[workflow]={id}&page[limit]=5&page[skip]=0",
+    "{base}/workflow-changes?page[limit]=5&page[skip]=0",
+    "{base}/audit-logs?page[limit]=5&page[skip]=0",
+    "{base}/events?page[limit]=5&page[skip]=0",
+    "{base}/activities?page[limit]=5&page[skip]=0"
+  ]
 }

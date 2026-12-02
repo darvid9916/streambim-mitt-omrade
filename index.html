@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <title>Arbetsflöde-admin – StreamBIM</title>
-  <link rel="stylesheet" href="css/app.css?v=2026.12.01.3">
+  <link rel="stylesheet" href="css/app.css?v=2026.12.02.1">
 </head>
 <body>
   <header class="top">
@@ -23,8 +23,9 @@
 
   <nav class="tabs" role="tablist">
     <button type="button" role="tab" data-tab="overview" aria-selected="true">Överblick</button>
-    <button type="button" role="tab" data-tab="matrix" aria-selected="false">Behörigheter</button>
-    <button type="button" role="tab" data-tab="groups" aria-selected="false">Grupper</button>
+    <button type="button" role="tab" data-tab="matrix" aria-selected="false" title="Ärendebehörigheter. Ges bara till grupper">Gruppbehörigheter</button>
+    <button type="button" role="tab" data-tab="editors" aria-selected="false" title="Rätten att redigera flödet. Ges bara till personer">Redigera flöde</button>
+    <button type="button" role="tab" data-tab="groups" aria-selected="false" title="Medlemmar i grupperna">Grupper</button>
     <button type="button" role="tab" data-tab="log" aria-selected="false">Logg</button>
     <button type="button" role="tab" data-tab="diag" aria-selected="false">Diagnostik</button>
   </nav>
@@ -35,6 +36,7 @@
   <main>
     <section id="tab-overview"></section>
     <section id="tab-matrix" hidden></section>
+    <section id="tab-editors" hidden></section>
     <section id="tab-groups" hidden></section>
     <section id="tab-log" hidden></section>
     <section id="tab-diag" hidden></section>
@@ -50,6 +52,6 @@
   <dialog id="reviewDlg"></dialog>
 
   <script src="lib/streambim-widget-api.min.js"></script>
-  <script type="module" src="js/app.js?v=2026.12.01.3"></script>
+  <script type="module" src="js/app.js?v=2026.12.02.1"></script>
 </body>
 </html>

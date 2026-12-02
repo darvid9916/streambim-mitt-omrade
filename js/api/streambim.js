@@ -4,16 +4,18 @@
 // createApi(transport, apiCfg, settings) →
 //   init()                       → { projectId, email, base }
 //   myLevel()                    → privilege-level för inloggad användare, eller null
-//   loadWorkflows()              → { workflows, mapping }
-//   loadGroups()                 → { groups, users: Map<email, user> }
+//   loadWorkflows({ refresh })   → { workflows, mapping }   refresh = läs listan på nytt
+//   loadGroups()                 → { groups, users: Map<användar-id, user>, memberSource }
+//   loadMemberships()            → [{ id, groupId, userId, isAdmin }] eller null om resursen inte svarar
 //   loadStatuses()               → [{ id, name }]
 //   countTopics(wfId, statusMap) → { total, byStatus, capped }
-//   canWrite()                   → { ok, reason }
-//   save(wfId, after)            → { workflow, verified, mismatch }
+//   canWrite(what)               → { ok, reason }   what = 'workflows' | 'members'
+//   save(wfId, after)            → { workflow, verified, mismatch, callError }
+//   setMember(group, userId, on) → { verified, note }  lägger till/tar bort en person i en grupp
 //   probe()                      → diagnostikrapport, bara läsning
 
 import * as J from '../jsonapi.js';
-import { PERM_KEYS } from '../model.js';
+import { PERM_KEYS, groupLock } from '../model.js';
 import { errText } from './transport.js';
 
 export async function pool(items, n, fn) {
@@ -36,6 +38,16 @@ export function createApi(transport, apiCfg, settings) {
   });
   const url = (name, vars) => fill(apiCfg.endpoints[name], vars);
   const get = (u) => transport.request({ url: u, method: 'GET' });
+  /** Alla sidor av en lista. */
+  async function getAll(name, vars = {}) {
+    const limit = apiCfg.pageSize ?? 500, out = [];
+    for (let skip = 0; skip < 20000; skip += limit) {
+      const page = J.rows(await get(url(name, { ...vars, limit, skip })));
+      out.push(...page);
+      if (page.length < limit) break;
+    }
+    return out;
+  }
 
   async function init() {
     [projectId, email] = await Promise.all([transport.projectId(), transport.email()]);
@@ -60,11 +72,12 @@ export function createApi(transport, apiCfg, settings) {
     } catch { return null; }
   }
 
-  async function loadWorkflows() {
+  async function loadWorkflows({ refresh = false } = {}) {
+    if (refresh || !listDoc) listDoc = await get(url('workflows'));
     let resources = J.rows(listDoc);
     if (apiCfg.fetchEachWorkflow) {
       resources = await pool(resources, 4, async (r) => {
-        try { return J.rows(await get(url('workflow', { id: r.id })))[0] ?? r; } catch { return r; }
+        try { return J.rows(await get(url('workflow', { id: r.id })))[0] ?? { ...r, partial: true }; } catch { return { ...r, partial: true }; }
       });
     }
     raw.clear();
@@ -73,20 +86,45 @@ export function createApi(transport, apiCfg, settings) {
     const sample = [...resources].sort((a, b) =>
       Object.keys(b.relationships ?? {}).length - Object.keys(a.relationships ?? {}).length)[0];
     mapping = J.resolveMapping(sample, apiCfg.permissionFields);
-    return { workflows: resources.map((r) => J.mapWorkflow(r, mapping)), mapping };
+    // partial = bara listsvaret lästes. Då jämförs flödet inte mot ögonblicksbilden (loggen), för att undvika falska ändringar.
+    return { workflows: resources.map((r) => ({ ...J.mapWorkflow(r, mapping), partial: !!r.partial })), mapping };
+  }
+
+  async function loadMemberships() {
+    try { return (await getAll('groupMembers')).map(J.mapGroupMember).filter((m) => m.groupId && m.userId); } catch { return null; }
+  }
+
+  function applyMemberships(groups, memberships) {
+    const byId = new Map(groups.map((g) => [g.id, g]));
+    for (const g of groups) { g.memberIds = []; g.adminIds = []; g.memberships = {}; }
+    for (const m of memberships) {
+      const g = byId.get(m.groupId);
+      if (!g) continue;
+      if (!g.memberIds.includes(m.userId)) g.memberIds.push(m.userId);
+      if (m.isAdmin && !g.adminIds.includes(m.userId)) g.adminIds.push(m.userId);
+      g.memberships[m.userId] = m.id;
+    }
   }
 
   async function loadGroups() {
     const groups = J.rows(await get(url('groups'))).map(J.mapGroup);
     const users = new Map();
+    // Som StreamBIM:s egen app: alla användare och alla gruppmedlemskap. Annars, som tidigare, användare per grupp.
+    const [allUsers, memberships] = await Promise.all([getAll('users').catch(() => null), loadMemberships()]);
+    for (const u of (allUsers ?? []).map(J.mapUser)) users.set(u.id, u);
+    if (memberships && allUsers) {
+      applyMemberships(groups, memberships);
+      return { groups, users, memberSource: 'group-members' };
+    }
     await pool(groups, 4, async (g) => {
       try {
         const members = J.rows(await get(url('groupUsers', { groupIds: JSON.stringify([g.id]) }))).map(J.mapUser);
-        g.memberIds = members.map((m) => m.email);
-        for (const m of members) if (!users.has(m.email)) users.set(m.email, m);
+        g.memberIds = members.map((m) => m.id);
+        for (const m of members) if (!users.has(m.id)) users.set(m.id, m);
       } catch (e) { g.memberError = errText(e); }
     });
-    return { groups, users };
+    if (memberships) { applyMemberships(groups, memberships); return { groups, users, memberSource: 'group-members' }; }
+    return { groups, users, memberSource: 'users' };
   }
 
   async function loadStatuses() {
@@ -119,11 +157,12 @@ export function createApi(transport, apiCfg, settings) {
     }
   }
 
-  function canWrite() {
+  function canWrite(what = 'workflows') {
     if (transport.mode === 'demo') return { ok: true, reason: 'Demoläge: ändringarna sparas bara i webbläsaren.' };
     const w = settings.write ?? {};
     if (!w.enabled) return { ok: false, reason: 'Att spara direkt till StreamBIM är inte påslaget ännu: det provas först i Test 1, Sweco. Exportera utkastet och gör ändringarna i StreamBIM under arbetsflödets inställningar.' };
     if (!(w.allowedProjectIds ?? []).includes(String(projectId))) return { ok: false, reason: 'Att spara direkt till StreamBIM är bara påslaget i godkända projekt, och det här är inte ett av dem. Exportera utkastet och gör ändringarna i StreamBIM under arbetsflödets inställningar.' };
+    if (what === 'members') return { ok: true, reason: '' };
     const unverified = PERM_KEYS.filter((p) => !mapping?.verified[p]);
     if (unverified.length) return { ok: false, reason: `Fälten för ${unverified.join(', ')} är inte verifierade. Fyll i permissionFields i config/api.json.` };
     return { ok: true, reason: '' };
@@ -136,13 +175,46 @@ export function createApi(transport, apiCfg, settings) {
     if (!r) throw new Error(`Arbetsflöde ${wfId} är inte inläst.`);
     const before = J.mapWorkflow(r, mapping);
     const body = J.patchBody(r, before, after, mapping);
-    await transport.request({ url: url('workflow', { id: wfId }), method: settings.write?.method ?? 'PATCH', body, contentType: settings.write?.contentType });
+    // makeApiRequest släpper bara igenom HTTP 200. Ett fel här kan alltså ändå betyda att ändringen gick igenom.
+    let callError = null;
+    try {
+      await transport.request({ url: url('workflow', { id: wfId }), method: settings.write?.method ?? 'PATCH', body, contentType: settings.write?.contentType });
+    } catch (e) { callError = errText(e); }
     // Läs tillbaka och jämför, så att en tyst ignorerad ändring inte loggas som sparad.
     const fresh = J.rows(await get(url('workflow', { id: wfId })))[0];
     if (fresh) raw.set(String(wfId), fresh);
     const workflow = J.mapWorkflow(fresh ?? r, mapping);
     const mismatch = PERM_KEYS.filter((p) => [...workflow.permissions[p]].sort().join() !== [...(after[p] ?? [])].sort().join());
-    return { workflow, verified: !mismatch.length, mismatch };
+    const wanted = PERM_KEYS.filter((p) => [...before.permissions[p]].sort().join() !== [...(after[p] ?? [])].sort().join());
+    if (callError && wanted.every((p) => mismatch.includes(p))) throw new Error(callError); // inget gick igenom
+    return { workflow, verified: !mismatch.length, mismatch, callError };
+  }
+
+  /**
+   * Lägger till (on = true) eller tar bort en person i en grupp. StreamBIM svarar 201/204, som makeApiRequest
+   * inte släpper igenom, så ett fel från anropet betyder inte att det misslyckades: läs alltid tillbaka.
+   * Uppdaterar group.memberIds/adminIds/memberships med det StreamBIM visar efteråt.
+   */
+  async function setMember(group, userId, on) {
+    const allowed = canWrite('members');
+    if (!allowed.ok) throw new Error(allowed.reason);
+    const lock = groupLock(group);
+    if (lock) throw new Error(lock);
+    if (!on && (group.adminIds ?? []).includes(userId) && group.adminIds.length <= 1) throw new Error('Den sista gruppadminen kan inte tas bort.');
+    let callError = null;
+    if (on) {
+      if (group.memberIds.includes(userId)) return { verified: true, note: 'redan medlem' };
+      try { await transport.request({ url: url('groupMemberCreate'), method: 'POST', body: J.memberBody(group.id, userId), contentType: settings.write?.contentType }); } catch (e) { callError = errText(e); }
+    } else {
+      const mid = group.memberships?.[userId];
+      if (!mid) throw new Error('Hittar inte medlemskapet. Läs om sidan och försök igen.');
+      try { await transport.request({ url: url('groupMember', { id: mid }), method: 'DELETE' }); } catch (e) { callError = errText(e); }
+    }
+    const memberships = await loadMemberships();
+    if (!memberships) throw new Error(`Kunde inte läsa tillbaka gruppens medlemmar${callError ? ` (anropet gav: ${callError})` : ''}.`);
+    applyMemberships([group], memberships.filter((m) => m.groupId === group.id));
+    const verified = group.memberIds.includes(userId) === on;
+    return { verified, note: verified ? (callError ? 'kontrollerad genom omläsning' : '') : (callError ?? 'StreamBIM visar ingen ändring') };
   }
 
   /** Läser (aldrig skriver) det widgeten behöver och visar råa svar, för att verifiera endpoints och fältnamn. */
@@ -189,10 +261,14 @@ export function createApi(transport, apiCfg, settings) {
     const members = (g) => (Array.isArray(g.relationships?.['group-members']?.data) ? g.relationships['group-members'].data.length : 0);
     const g0 = [...J.rows(groups)].sort((x, y) => members(y) - members(x))[0];
     if (g0) await step(`Användare i grupp ${J.attr(g0, 'name') ?? g0.id}`, f('groupUsers', { groupIds: JSON.stringify([String(g0.id)]) }));
+    await step('Alla användare (users)', f('users', { limit: 5, skip: 0 }));
+    await step('Gruppmedlemskap (group-members)', f('groupMembers', { limit: 5, skip: 0 }));
     await step('Min roll (project-member)', f('member', { memberId: `${pid}-${mail}` }));
     await step('Ärendestatusar', f('topicStatuses'));
+    // Finns historik för arbetsflöden? Adresserna är gissningar; de flesta förväntas svara med fel.
+    for (const tpl of apiCfg.historyProbe ?? []) await step(`Historik? ${tpl.replace('{base}', '')}`, fill(tpl, { id: richest?.id ?? '' }, b));
     return report;
   }
 
-  return { init, myLevel, loadWorkflows, loadGroups, loadStatuses, countTopics, canWrite, save, probe, get mode() { return transport.mode; } };
+  return { init, myLevel, loadWorkflows, loadGroups, loadMemberships, loadStatuses, countTopics, canWrite, save, setMember, probe, get mode() { return transport.mode; } };
 }
