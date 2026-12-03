@@ -15,7 +15,9 @@
     "groupMember": "{base}/group-members/{id}",
     "member": "{base}/project-members/{memberId}",
     "topicStatuses": "{base}/topic-statuses?page[limit]=500&page[skip]=0",
-    "topics": "{base}/topics?filter[workflow]={id}&page[limit]={limit}&page[skip]={skip}"
+    "topics": "{base}/topics?filter[workflow]={id}&page[limit]={limit}&page[skip]={skip}",
+    "topicLabels": "{base}/topic-labels?page[limit]=500&page[skip]=0",
+    "topicPriorities": "{base}/topic-priorities?page[limit]=500&page[skip]=0"
   },
   "fetchEachWorkflow": true,
   "topics": {

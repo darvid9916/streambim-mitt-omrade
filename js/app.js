@@ -85,7 +85,8 @@ async function boot() {
     $('who').textContent = 'Läser arbetsflöden…';
     const info = await S.api.init();
     S.projectId = info.projectId; S.email = info.email;
-    const [level, wf, gr, statuses] = await Promise.all([S.api.myLevel(), S.api.loadWorkflows(), S.api.loadGroups(), S.api.loadStatuses()]);
+    const [level, wf, gr, statuses, names] = await Promise.all([S.api.myLevel(), S.api.loadWorkflows(), S.api.loadGroups(), S.api.loadStatuses(), S.api.loadNames()]);
+    S.names = names;
     S.level = level; S.editable = canEdit(level, S.settings.editMinLevel);
     S.workflows = wf.workflows.sort(byName); S.mapping = wf.mapping;
     S.groups = gr.groups.sort(byName); S.users = gr.users; S.memberSource = gr.memberSource; S.statuses = statuses;
@@ -566,11 +567,19 @@ function detectExternalChanges(workflows = S.workflows) {
   let found = [];
   if (prev?.workflows) {
     found = diffSnapshots(prev.workflows, next);
-    const show = (v) => (v == null || v === '' ? '–' : /^[gu]:/.test(v) ? pn(v) : `"${v}"`);
+    const show = (v, setting) => {
+      if (v == null || v === '' || (Array.isArray(v) && !v.length)) return '–';
+      if (typeof v === 'boolean') return v ? 'Ja' : 'Nej';
+      if (setting === 'labels') return v.map((x) => S.names?.labels.get(x) ?? `#${x}`).join(', ');
+      if (setting === 'priority') return S.names?.priorities.get(v) ?? `#${v}`;
+      if (Array.isArray(v)) return v.map((x) => `#${x}`).join(', ');
+      if (setting === 'classification' || setting === 'logo') return `#${v}`;
+      return /^[gu]:/.test(v) ? pn(v) : `"${v}"`;
+    };
     appendLog(S.projectId, S.mode, found.map((d) => ({
       at, source: 'StreamBIM', kind: 'workflow', by: 'okänd (ändrat direkt i StreamBIM)', projectId: S.projectId,
       workflowName: d.workflowName, permLabel: d.field, principalName: d.principal ? pn(d.principal) : '',
-      action: d.perm ? d.action : `${d.action}${d.before !== undefined && d.action === 'Ändrat' ? `: ${show(d.before)} → ${show(d.after)}` : ''}`,
+      action: d.perm ? d.action : `${d.action}${d.action === 'Ändrat' ? `: ${show(d.before, d.setting)} → ${show(d.after, d.setting)}` : ''}`,
       result: `upptäckt, ändrat efter ${prev.at}`,
     })), S.settings.logMax);
   }
@@ -595,6 +604,7 @@ let checking = false;
 async function recheck({ quiet = false } = {}) {
   if (checking || !S.api) return;
   checking = true;
+  S.watch = { ...(S.watch ?? { count: 0 }), running: true };
   try {
     let found;
     if (totalChanges()) {
@@ -612,9 +622,13 @@ async function recheck({ quiet = false } = {}) {
         names.join(', '), '. ', h('button', { class: 'link', type: 'button', onclick: () => setTab('log') }, 'Visa i loggen'),
         S.staleWhileDraft ? ' Du har ett osparat utkast: spara eller ångra det, så läses flödena om.' : ''), 'warn');
     }
+    S.watch = { count: (S.watch?.count ?? 0) + 1, last: new Date().toLocaleTimeString('sv-SE'), error: null };
     if (!quiet || found.length || S.tab === 'log') renderAll();
-  } catch (e) { if (!quiet) showError(errText(e)); }
-  finally { checking = false; }
+  } catch (e) {
+    S.watch = { ...(S.watch ?? {}), running: false, error: `${new Date().toLocaleTimeString('sv-SE')}: ${errText(e)}` };
+    if (!quiet) showError(errText(e));
+    if (S.tab === 'log') renderLog();
+  } finally { checking = false; }
 }
 
 /** Bevakning medan widgeten är öppen: med jämna mellanrum och när fliken blir synlig igen. */
@@ -642,14 +656,19 @@ function renderLog() {
   const status = !c ? 'Inte kontrollerat ännu.'
     : !c.prevAt ? `Bevakningen startade ${c.at}. Ändringar som görs i StreamBIM efter det visas här.`
       : `Senast kontrollerat ${c.at}, jämfört med ${c.prevAt}: ${c.found ? `${c.found} ${c.found === 1 ? 'ändring gjord' : 'ändringar gjorda'} direkt i StreamBIM` : 'inga ändringar gjorda direkt i StreamBIM'}.${c.skipped ? ` ${c.skipped} arbetsflöden kunde inte läsas helt och jämfördes inte.` : ''}`;
-  $('tab-log').replaceChildren(
-    h('p', { class: 'small' }, 'Loggen visar ändringar av arbetsflödena: dels de som sparats i widgeten, dels de som gjorts direkt i StreamBIM (behörigheter, redigerare, namn, beskrivning, förvald ansvarig, nya och borttagna flöden). Gruppmedlemskap som ändrats i widgeten loggas också.'),
+  $('tab-log').replaceChildren(...[
+    h('p', { class: 'small' }, 'Loggen visar ändringar av arbetsflödena: dels de som sparats i widgeten, dels de som gjorts direkt i StreamBIM (behörigheter, redigerare, namn, beskrivning, förvald ansvarig, titelmall, tidsfrist, etiketter, prioritet, kostnad, klassificering, logotyp, nya och borttagna flöden). Gruppmedlemskap som ändrats i widgeten loggas också.'),
     h('p', { class: 'muted small' }, `StreamBIM har ingen historik för arbetsflöden som går att läsa. Widgeten jämför därför med hur flödena såg ut vid förra kontrollen${watch > 0 ? `, och kontrollerar automatiskt var ${watch}:e sekund medan widgeten är öppen` : ''}. För ändringar gjorda av andra syns inte vem som gjorde dem (StreamBIM visar det inte), och tiden anges som "efter" förra kontrollen. Loggen och jämförelsebilden sparas i den här webbläsaren.`),
     S.mode === 'live' && !storageOk() ? h('p', { class: 'notice warn' }, h('strong', null, 'Webbläsaren blockerar widgetens lagring. '),
       'Det är vanligt när tredjepartscookies är blockerade. Loggen och jämförelsebilden finns då bara kvar tills sidan laddas om, så ändringar som görs medan widgeten är stängd kan inte upptäckas. Tillåt cookies och webbplatsdata för darvid9916.github.io i webbläsarens inställningar (eller för [*.]github.io), och ladda om. Exportera loggen innan du laddar om.') : null,
     h('div', { class: 'toolbar' }, checkBtn,
       S.mode === 'demo' && S.transport?.simulateExternalChange ? h('button', { type: 'button', onclick: () => { notice(h('p', null, `Demo: ${S.transport.simulateExternalChange()} (som om någon ändrat i StreamBIM). Klicka på Leta efter ändringar.`)); } }, 'Demo: ändra något i "StreamBIM"') : null,
       h('span', { class: 'muted small' }, status)),
+    h('p', { class: 'muted small' }, `Automatisk kontroll: ${watch > 0 ? `var ${watch}:e sekund` : 'av'}`,
+      S.watch?.last ? ` · senast ${S.watch.last} (${S.watch.count} st sedan start)` : ' · ingen ännu sedan start',
+      ` · lagring i webbläsaren: ${S.mode === 'demo' ? 'demo (bara i minnet)' : storageOk() ? 'fungerar' : 'blockerad'}`,
+      ` · v${S.settings.version}`,
+      S.watch?.error ? h('span', { class: 'del' }, ` · senaste kontrollen misslyckades ${S.watch.error}`) : null),
     h('div', { class: 'toolbar' },
       h('label', null, 'Visa ', h('select', { onchange: (e) => { S.filter.log = e.target.value; renderLog(); } },
         [['all', 'Allt'], ['streambim', 'Ändrat direkt i StreamBIM'], ['widget', 'Sparat i widgeten (arbetsflöden)'], ['member', 'Gruppmedlemmar']].map(([v, t]) => h('option', { value: v, selected: f === v }, t)))),
@@ -659,7 +678,7 @@ function renderLog() {
       clearBtn),
     h('div', { class: 'scroll' }, h('table', { class: 'grid compact' },
       h('thead', null, h('tr', null, LOG_HEAD.map((x) => h('th', null, x)))),
-      h('tbody', null, log.length ? log.map((e) => h('tr', { class: e.source === 'StreamBIM' ? 'ext' : null }, logRow(e).map((v) => h('td', null, v ?? '')))) : h('tr', null, h('td', { colspan: LOG_HEAD.length, class: 'muted' }, 'Inga ändringar ännu.'))))));
+      h('tbody', null, log.length ? log.map((e) => h('tr', { class: e.source === 'StreamBIM' ? 'ext' : null }, logRow(e).map((v) => h('td', null, v ?? '')))) : h('tr', null, h('td', { colspan: LOG_HEAD.length, class: 'muted' }, 'Inga ändringar ännu.')))))].filter(Boolean));
 }
 
 // ---------- Export ----------

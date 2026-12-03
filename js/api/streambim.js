@@ -139,6 +139,15 @@ export function createApi(transport, apiCfg, settings) {
     return { groups, users, memberSource: 'users' };
   }
 
+  /** Namn på etiketter och prioriteter (för loggen). Tål att resurserna inte svarar. */
+  async function loadNames() {
+    const names = async (ep) => {
+      try { return new Map(J.rows(await get(url(ep))).map((r) => [String(r.id), String(J.attr(r, 'name', 'title', 'label') ?? r.id)])); } catch { return new Map(); }
+    };
+    const [labels, priorities] = await Promise.all([names('topicLabels'), names('topicPriorities')]);
+    return { labels, priorities };
+  }
+
   async function loadStatuses() {
     try { return J.rows(await get(url('topicStatuses'))).map(J.mapStatus); } catch { return []; }
   }
@@ -295,5 +304,5 @@ export function createApi(transport, apiCfg, settings) {
     return report;
   }
 
-  return { init, myLevel, loadWorkflows, peekWorkflows, loadGroups, loadMemberships, loadStatuses, countTopics, canWrite, save, setMember, probe, get mode() { return transport.mode; } };
+  return { init, myLevel, loadWorkflows, peekWorkflows, loadNames, loadGroups, loadMemberships, loadStatuses, countTopics, canWrite, save, setMember, probe, get mode() { return transport.mode; } };
 }

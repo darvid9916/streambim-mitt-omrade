@@ -129,7 +129,22 @@ export function mapWorkflow(r, mapping) {
     type: String(attr(r, 'workflow-type') ?? ''),
     defaultAssignee: g ? pkey('g', String(g.id)) : u ? pkey('u', String(u.id)) : null,
     permissions,
+    settings: workflowSettings(r),
     topics: null,
+  };
+}
+
+const ids = (d) => (Array.isArray(d) ? d.map((x) => String(x.id)).sort() : []);
+const oneId = (d) => (d && d.id != null ? String(d.id) : null);
+/** Övriga inställningar i flödet (mallen), för att upptäcka alla ändringar som görs i StreamBIM. */
+export function workflowSettings(r) {
+  const a = r?.attributes ?? {};
+  return {
+    title: a.title ?? '', dueDays: a['due-days'] ?? null, cost: a.cost ?? '',
+    positionless: !!a.positionless, sendNotification: !!a['send-notification'],
+    labels: ids(relData(r, 'labels')), priority: oneId(relData(r, 'priority')),
+    classification: oneId(relData(r, 'workflow-classification')), topicClassifications: ids(relData(r, 'topic-classifications')),
+    logo: oneId(relData(r, 'logo')),
   };
 }
 

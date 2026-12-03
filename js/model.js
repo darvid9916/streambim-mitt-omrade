@@ -163,8 +163,15 @@ export function snapshotOf(workflows) {
   return Object.fromEntries(workflows.map((wf) => [wf.id, {
     name: wf.name, description: wf.description ?? '', defaultAssignee: wf.defaultAssignee ?? null,
     permissions: Object.fromEntries(PERM_KEYS.map((p) => [p, sorted(wf.permissions[p] ?? [])])),
+    ...(wf.settings ? { settings: wf.settings } : {}),
   }]));
 }
+
+/** Svenska namn på flödets övriga inställningar (jsonapi.workflowSettings). */
+export const SETTING_LABELS = {
+  title: 'Titelmall', dueDays: 'Tidsfrist (dagar)', cost: 'Kostnad', positionless: 'Utan position', sendNotification: 'Skicka avisering',
+  labels: 'Etiketter', priority: 'Prioritet', classification: 'Klassificering', topicClassifications: 'Ärendeklassificeringar', logo: 'Logotyp',
+};
 
 /**
  * Skillnader mellan två ögonblicksbilder → [{ workflowId, workflowName, perm|null, field, principal|null, action, before, after }].
@@ -178,6 +185,14 @@ export function diffSnapshots(prev, next) {
     if (p.name !== n.name) out.push({ workflowId: id, workflowName: n.name, perm: null, field: 'Namn', principal: null, action: 'Ändrat', before: p.name, after: n.name });
     if ((p.description ?? '') !== (n.description ?? '')) out.push({ workflowId: id, workflowName: n.name, perm: null, field: 'Beskrivning', principal: null, action: 'Ändrat', before: p.description, after: n.description });
     if ((p.defaultAssignee ?? null) !== (n.defaultAssignee ?? null)) out.push({ workflowId: id, workflowName: n.name, perm: null, field: 'Förvald ansvarig', principal: null, action: 'Ändrat', before: p.defaultAssignee, after: n.defaultAssignee });
+    // Övriga inställningar jämförs bara om båda bilderna har dem (äldre bilder saknar dem).
+    if (p.settings && n.settings) {
+      for (const key of Object.keys(SETTING_LABELS)) {
+        if (JSON.stringify(p.settings[key] ?? null) !== JSON.stringify(n.settings[key] ?? null)) {
+          out.push({ workflowId: id, workflowName: n.name, perm: null, setting: key, field: SETTING_LABELS[key], principal: null, action: 'Ändrat', before: p.settings[key], after: n.settings[key] });
+        }
+      }
+    }
     for (const perm of PERM_KEYS) {
       const b = p.permissions?.[perm] ?? [], a = n.permissions?.[perm] ?? [];
       for (const k of a) if (!b.includes(k)) out.push({ workflowId: id, workflowName: n.name, perm, field: permOf(perm).label, principal: k, action: 'Lagt till' });

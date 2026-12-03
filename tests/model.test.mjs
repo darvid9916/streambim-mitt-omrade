@@ -80,4 +80,11 @@ assert.deepEqual(brief, [
   'Avvikelser 2|Redigera flödet|u:b@x.se|Lagt till', 'Avvikelser 2|Redigera flödet|u:a@x.se|Tagit bort',
   'Ny|Arbetsflöde||Nytt arbetsflöde', 'RFI|Arbetsflöde||Borttaget arbetsflöde',
 ]);
+// övriga inställningar: jämförs bara när båda bilderna har dem
+const st = { title: '', dueDays: 5, cost: '', positionless: false, sendNotification: true, labels: ['1'], priority: '2', classification: null, topicClassifications: [], logo: null };
+const t1 = snapshotOf([{ ...wf, settings: st }]);
+const t2 = snapshotOf([{ ...wf, settings: { ...st, dueDays: 10, labels: ['1', '4'], positionless: true } }]);
+assert.deepEqual(diffSnapshots(t1, t2).map((d) => `${d.field}|${JSON.stringify(d.before)}|${JSON.stringify(d.after)}`),
+  ['Tidsfrist (dagar)|5|10', 'Utan position|false|true', 'Etiketter|["1"]|["1","4"]']);
+assert.deepEqual(diffSnapshots(snapshotOf([wf]), t2), [], 'äldre bild utan inställningar ger inga falska ändringar');
 console.log('model: ok');
