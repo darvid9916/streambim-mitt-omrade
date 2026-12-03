@@ -74,7 +74,7 @@ Loggen och ögonblicksbilden finns i den webbläsare där widgeten öppnas. Beva
 
 Widgeten skriver till StreamBIM bara när **alla** följande villkor är uppfyllda:
 
-1. `config/settings.json` → `write.enabled` är `true`. Standard är `false`.
+1. `config/settings.json` → `write.enabled` är `true`. Påslagen 2026-12-03 med användarens godkännande, för att prova i Test 1. Sätt `false` för att stänga av.
 2. Projektet finns i `write.allowedProjectIds`. Bara `5364` (Test 1, Sweco) står där.
 3. Alla behörighetsfält är verifierade i `config/api.json` → `permissionFields` (klart 2026-12-01). Fält som widgeten gissat räcker inte.
 4. Användaren är projektadmin eller högre (`editMinLevel`: 20).

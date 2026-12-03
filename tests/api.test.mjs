@@ -131,7 +131,8 @@ assert.deepEqual(saved.workflow.permissions.close, ['g:2']);
 
 // Live: skrivspärrar (transporten låtsas vara live)
 const live = { ...mockTransport({ latency: 0 }), mode: 'live' };
-const liveApi = createApi(live, apiCfg, settings);
+const off = { ...settings, write: { ...settings.write, enabled: false } };
+const liveApi = createApi(live, apiCfg, off);
 await liveApi.init(); await liveApi.loadWorkflows();
 assert.match(liveApi.canWrite().reason, /inte påslaget/, 'avstängd som standard');
 assert.match(liveApi.canWrite('members').reason, /inte påslaget/, 'gruppmedlemmar: avstängd som standard');
