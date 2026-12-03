@@ -60,7 +60,7 @@ Efter varje tillägg eller borttagning läses gruppens medlemmar om, och bara de
 
 ## Logg: ändringar gjorda direkt i StreamBIM
 
-StreamBIM har ingen historik för arbetsflöden som widgeten kan läsa. Widgeten sparar därför en ögonblicksbild av alla arbetsflöden (behörigheter, redigerare, namn, beskrivning, förvald ansvarig) i webbläsaren, och jämför vid varje inläsning eller när man klickar **Leta efter ändringar i StreamBIM nu**. Skillnader loggas med källan "StreamBIM":
+StreamBIM har ingen historik för arbetsflöden som widgeten kan läsa. Widgeten sparar därför en ögonblicksbild av alla arbetsflöden (behörigheter, redigerare, namn, beskrivning, förvald ansvarig) i webbläsaren, och jämför när den startar, automatiskt var 60:e sekund medan den är öppen (`watchSeconds` i `config/settings.json`), när fliken blir synlig igen och när man klickar **Leta efter ändringar i StreamBIM nu**. En ruta överst talar om när någon annan har ändrat något. Har man ett osparat utkast läses flödena inte om förrän utkastet sparats eller ångrats, så att utkastet inte skriver över den andras ändring. Skillnader loggas med källan "StreamBIM":
 
 - vem som gjorde ändringen syns inte;
 - tiden är ett intervall: ändrat efter förra kontrollen, upptäckt vid den här;
@@ -68,7 +68,7 @@ StreamBIM har ingen historik för arbetsflöden som widgeten kan läsa. Widgeten
 - ett arbetsflöde som inte kunde läsas helt jämförs inte, för att undvika falska ändringar;
 - bara arbetsflöden bevakas, inte ärenden eller annat i StreamBIM.
 
-Loggen och ögonblicksbilden finns i den webbläsare där widgeten öppnas. Bevakningen startar första gången widgeten öppnas i en webbläsare.
+Loggen och ögonblicksbilden finns i den webbläsare där widgeten öppnas. Bevakningen startar första gången widgeten öppnas i en webbläsare. Om webbläsaren blockerar lagring för inbäddade sidor (vanligt när tredjepartscookies är blockerade) visar fliken Logg en varning: då finns jämförelsebilden bara kvar tills sidan laddas om. Tillåt cookies och webbplatsdata för `darvid9916.github.io` för att det ska fungera mellan besöken.
 
 ## Säkerhetsspärrar för skrivning
 

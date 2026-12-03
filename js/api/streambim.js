@@ -5,6 +5,7 @@
 //   init()                       → { projectId, email, base }
 //   myLevel()                    → privilege-level för inloggad användare, eller null
 //   loadWorkflows({ refresh })   → { workflows, mapping }   refresh = läs listan på nytt
+//   peekWorkflows()              → workflows, utan att ändra det inlästa läget (bevakningen)
 //   loadGroups()                 → { groups, users: Map<användar-id, user>, memberSource }
 //   loadMemberships()            → [{ id, groupId, userId, isAdmin }] eller null om resursen inte svarar
 //   loadStatuses()               → [{ id, name }]
@@ -88,6 +89,17 @@ export function createApi(transport, apiCfg, settings) {
     mapping = J.resolveMapping(sample, apiCfg.permissionFields);
     // partial = bara listsvaret lästes. Då jämförs flödet inte mot ögonblicksbilden (loggen), för att undvika falska ändringar.
     return { workflows: resources.map((r) => ({ ...J.mapWorkflow(r, mapping), partial: !!r.partial })), mapping };
+  }
+
+  /** Läser alla arbetsflöden utan att röra det inlästa läget (används av bevakningen medan ett utkast finns). */
+  async function peekWorkflows() {
+    let resources = J.rows(await get(url('workflows')));
+    if (apiCfg.fetchEachWorkflow) {
+      resources = await pool(resources, 4, async (r) => {
+        try { return J.rows(await get(url('workflow', { id: r.id })))[0] ?? { ...r, partial: true }; } catch { return { ...r, partial: true }; }
+      });
+    }
+    return resources.map((r) => ({ ...J.mapWorkflow(r, mapping), partial: !!r.partial }));
   }
 
   async function loadMemberships() {
@@ -283,5 +295,5 @@ export function createApi(transport, apiCfg, settings) {
     return report;
   }
 
-  return { init, myLevel, loadWorkflows, loadGroups, loadMemberships, loadStatuses, countTopics, canWrite, save, setMember, probe, get mode() { return transport.mode; } };
+  return { init, myLevel, loadWorkflows, peekWorkflows, loadGroups, loadMemberships, loadStatuses, countTopics, canWrite, save, setMember, probe, get mode() { return transport.mode; } };
 }

@@ -1,7 +1,7 @@
 {
   "_info": "Inställningar för Arbetsflöde-admin. Behörighetsfälten är verifierade i Test 1, Sweco (Diagnostik 2026-12-01). Skrivning är påslagen 2026-12-03 med användarens godkännande, för att prova PATCH och group-members i Test 1. Widgeten skriver bara i projekten under allowedProjectIds, och bara efter bekräftelse.",
   "name": "Arbetsflöde-admin",
-  "version": "2026.12.03.2",
+  "version": "2026.12.03.3",
   "editMinLevel": 20,
   "write": {
     "enabled": true,
@@ -10,5 +10,7 @@
     "contentType": "application/vnd.api+json"
   },
   "testProject": { "id": "5364", "name": "Test 1, Sweco" },
-  "logMax": 2000
+  "logMax": 2000,
+  "_watchSeconds": "Hur ofta widgeten letar efter ändringar som andra gjort i StreamBIM medan den är öppen. 0 = bara vid start och på knapptryck.",
+  "watchSeconds": 60
 }

@@ -11,7 +11,7 @@ import {
 import { createApi, pool } from './api/streambim.js';
 import { liveTransport, errText } from './api/transport.js';
 import { mockTransport } from './api/mock.js';
-import { readLog, appendLog, clearLog, readSnapshot, writeSnapshot, LOG_HEAD, logRow } from './log.js';
+import { readLog, appendLog, clearLog, readSnapshot, writeSnapshot, storageOk, LOG_HEAD, logRow } from './log.js';
 import { xlsx } from './xlsx.js';
 
 const S = {
@@ -94,6 +94,7 @@ async function boot() {
     renderNotices();
     renderAll();
     countAllTopics();
+    startWatch();
   } catch (e) {
     $('who').textContent = 'Ej ansluten';
     showError(errText(e));
@@ -554,12 +555,12 @@ async function saveDraft(saveBtn, confirmBox, result) {
 // I demoläget nollställs låtsas-StreamBIM vid varje sidladdning, så där hålls ögonblicksbilden bara i minnet.
 const persistSnapshot = () => S.mode !== 'demo';
 
-/** Jämför arbetsflödena med förra ögonblicksbilden och loggar skillnaderna som ändringar gjorda i StreamBIM. */
-function detectExternalChanges() {
+/** Jämför arbetsflödena med förra ögonblicksbilden och loggar skillnaderna som ändringar gjorda i StreamBIM. Returnerar antalet. */
+function detectExternalChanges(workflows = S.workflows) {
   const at = now();
   const prev = readSnapshot(S.projectId, S.mode);
-  const partial = new Set(S.workflows.filter((w) => w.partial).map((w) => w.id));
-  const current = snapshotOf(S.workflows.filter((w) => !partial.has(w.id)));
+  const partial = new Set(workflows.filter((w) => w.partial).map((w) => w.id));
+  const current = snapshotOf(workflows.filter((w) => !partial.has(w.id)));
   const next = { ...current };
   for (const id of partial) if (prev?.workflows?.[id]) next[id] = prev.workflows[id]; // oläst: behåll förra bilden
   let found = [];
@@ -575,6 +576,7 @@ function detectExternalChanges() {
   }
   writeSnapshot(S.projectId, S.mode, { at, workflows: next }, persistSnapshot());
   S.check = { at, prevAt: prev?.at ?? null, found: found.length, skipped: partial.size };
+  return found;
 }
 
 /** Efter en sparning: ta in de sparade flödena i ögonblicksbilden, så att de inte loggas en gång till som ändrade i StreamBIM. */
@@ -584,14 +586,43 @@ function rememberSaved(ids) {
   writeSnapshot(S.projectId, S.mode, { ...snap, workflows: { ...snap.workflows, ...snapshotOf(S.workflows.filter((w) => ids.includes(w.id))) } }, persistSnapshot());
 }
 
-async function recheck(btn) {
-  btn.disabled = true; btn.textContent = 'Läser…';
+/**
+ * Läs arbetsflödena på nytt och leta efter ändringar som gjorts av någon annan. Utan utkast uppdateras även vyn.
+ * Med ett osparat utkast lämnas det inlästa läget orört (annars kunde utkastet skriva över den andras ändring),
+ * och användaren uppmanas att läsa om efter att ha sparat eller ångrat.
+ */
+let checking = false;
+async function recheck({ quiet = false } = {}) {
+  if (checking || !S.api) return;
+  checking = true;
   try {
-    const wf = await S.api.loadWorkflows({ refresh: true });
-    S.workflows = wf.workflows.sort(byName); S.mapping = wf.mapping;
-    detectExternalChanges();
-  } catch (e) { showError(errText(e)); }
-  renderAll();
+    let found;
+    if (totalChanges()) {
+      found = detectExternalChanges(await S.api.peekWorkflows());
+      if (found.length) S.staleWhileDraft = true;
+    } else {
+      const wf = await S.api.loadWorkflows({ refresh: true });
+      S.workflows = wf.workflows.sort(byName); S.mapping = wf.mapping;
+      found = detectExternalChanges();
+      S.staleWhileDraft = false;
+    }
+    if (found.length) {
+      const names = [...new Set(found.map((d) => d.workflowName))];
+      notice(h('p', null, h('strong', null, `${found.length} ${found.length === 1 ? 'ändring gjord' : 'ändringar gjorda'} i StreamBIM av någon annan: `),
+        names.join(', '), '. ', h('button', { class: 'link', type: 'button', onclick: () => setTab('log') }, 'Visa i loggen'),
+        S.staleWhileDraft ? ' Du har ett osparat utkast: spara eller ångra det, så läses flödena om.' : ''), 'warn');
+    }
+    if (!quiet || found.length || S.tab === 'log') renderAll();
+  } catch (e) { if (!quiet) showError(errText(e)); }
+  finally { checking = false; }
+}
+
+/** Bevakning medan widgeten är öppen: med jämna mellanrum och när fliken blir synlig igen. */
+function startWatch() {
+  const sec = Number(S.settings.watchSeconds ?? 60);
+  if (!(sec > 0)) return;
+  setInterval(() => { if (document.visibilityState === 'visible' && !$('reviewDlg').open) recheck({ quiet: true }); }, sec * 1000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') recheck({ quiet: true }); });
 }
 
 function renderLog() {
@@ -605,14 +636,17 @@ function renderLog() {
     clearLog(S.projectId, S.mode); renderLog();
   });
   const checkBtn = h('button', { type: 'button', class: 'primary' }, 'Leta efter ändringar i StreamBIM nu');
-  checkBtn.addEventListener('click', () => recheck(checkBtn));
+  checkBtn.addEventListener('click', () => { checkBtn.disabled = true; checkBtn.textContent = 'Läser…'; recheck(); });
+  const watch = Number(S.settings.watchSeconds ?? 60);
   const c = S.check;
   const status = !c ? 'Inte kontrollerat ännu.'
-    : !c.prevAt ? `Bevakningen startade ${c.at}. Ändringar som görs direkt i StreamBIM efter det visas här nästa gång widgeten läser arbetsflödena.`
-      : `Senast kontrollerat ${c.at}, jämfört med ${c.prevAt}: ${c.found ? `${c.found} ${c.found === 1 ? 'ändring' : 'ändringar'} gjorda direkt i StreamBIM` : 'inga ändringar gjorda direkt i StreamBIM'}.${c.skipped ? ` ${c.skipped} arbetsflöden kunde inte läsas helt och jämfördes inte.` : ''}`;
+    : !c.prevAt ? `Bevakningen startade ${c.at}. Ändringar som görs i StreamBIM efter det visas här.`
+      : `Senast kontrollerat ${c.at}, jämfört med ${c.prevAt}: ${c.found ? `${c.found} ${c.found === 1 ? 'ändring gjord' : 'ändringar gjorda'} direkt i StreamBIM` : 'inga ändringar gjorda direkt i StreamBIM'}.${c.skipped ? ` ${c.skipped} arbetsflöden kunde inte läsas helt och jämfördes inte.` : ''}`;
   $('tab-log').replaceChildren(
     h('p', { class: 'small' }, 'Loggen visar ändringar av arbetsflödena: dels de som sparats i widgeten, dels de som gjorts direkt i StreamBIM (behörigheter, redigerare, namn, beskrivning, förvald ansvarig, nya och borttagna flöden). Gruppmedlemskap som ändrats i widgeten loggas också.'),
-    h('p', { class: 'muted small' }, 'StreamBIM har ingen historik för arbetsflöden som går att läsa. Widgeten jämför därför med hur flödena såg ut vid förra kontrollen. För ändringar gjorda i StreamBIM syns inte vem som gjorde dem, och tiden anges som "efter" förra kontrollen. Loggen och jämförelsebilden sparas i den här webbläsaren.'),
+    h('p', { class: 'muted small' }, `StreamBIM har ingen historik för arbetsflöden som går att läsa. Widgeten jämför därför med hur flödena såg ut vid förra kontrollen${watch > 0 ? `, och kontrollerar automatiskt var ${watch}:e sekund medan widgeten är öppen` : ''}. För ändringar gjorda av andra syns inte vem som gjorde dem (StreamBIM visar det inte), och tiden anges som "efter" förra kontrollen. Loggen och jämförelsebilden sparas i den här webbläsaren.`),
+    S.mode === 'live' && !storageOk() ? h('p', { class: 'notice warn' }, h('strong', null, 'Webbläsaren blockerar widgetens lagring. '),
+      'Det är vanligt när tredjepartscookies är blockerade. Loggen och jämförelsebilden finns då bara kvar tills sidan laddas om, så ändringar som görs medan widgeten är stängd kan inte upptäckas. Tillåt cookies och webbplatsdata för darvid9916.github.io i webbläsarens inställningar (eller för [*.]github.io), och ladda om. Exportera loggen innan du laddar om.') : null,
     h('div', { class: 'toolbar' }, checkBtn,
       S.mode === 'demo' && S.transport?.simulateExternalChange ? h('button', { type: 'button', onclick: () => { notice(h('p', null, `Demo: ${S.transport.simulateExternalChange()} (som om någon ändrat i StreamBIM). Klicka på Leta efter ändringar.`)); } }, 'Demo: ändra något i "StreamBIM"') : null,
       h('span', { class: 'muted small' }, status)),
@@ -713,8 +747,8 @@ document.addEventListener('click', (e) => {
 });
 for (const b of document.querySelectorAll('[data-tab]')) b.addEventListener('click', () => setTab(b.dataset.tab));
 $('reviewBtn').addEventListener('click', openReview);
-$('discardBtn').addEventListener('click', () => { S.draft = {}; S.mdraft = {}; renderAll(); });
-$('reviewDlg').addEventListener('close', () => renderAll());
+$('discardBtn').addEventListener('click', () => { S.draft = {}; S.mdraft = {}; renderAll(); if (S.staleWhileDraft) recheck({ quiet: true }); });
+$('reviewDlg').addEventListener('close', () => { renderAll(); if (S.staleWhileDraft && !totalChanges()) recheck({ quiet: true }); });
 $('expandBtn').addEventListener('click', async () => {
   S.expanded = !S.expanded;
   try { await window.StreamBIM.API.setExpanded(S.expanded); } catch { /* StreamBIM stöder det inte här */ }

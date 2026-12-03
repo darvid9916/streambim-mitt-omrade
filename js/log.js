@@ -22,6 +22,20 @@ function write(k, v) {
   try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* finns kvar i minnet */ }
 }
 
+/**
+ * Fungerar webbläsarens lagring för widgeten? Den är ofta blockerad när widgeten körs inbäddad i StreamBIM
+ * och tredjepartscookies är blockerade. Då finns loggen och jämförelsebilden bara kvar tills sidan laddas om.
+ */
+export function storageOk() {
+  try {
+    const k = 'arbetsflode-admin:test';
+    localStorage.setItem(k, '1');
+    const ok = localStorage.getItem(k) === '1';
+    localStorage.removeItem(k);
+    return ok;
+  } catch { return false; }
+}
+
 export const readLog = (projectId, mode) => read(key(projectId, mode), []);
 
 export function appendLog(projectId, mode, entries, max = 2000) {
