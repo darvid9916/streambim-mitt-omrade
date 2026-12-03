@@ -107,6 +107,10 @@ export function mockTransport({ role = 'admin', latency = 120 } = {}) {
       if (!wf) throw new Error('404 workflow');
       if (method === 'GET') return { data: structuredClone(wf) };
       if (method === 'PATCH') {
+        // Som vi misstänker att StreamBIM gör: hela arbetsflödet krävs (svar annat än 200 → DataCloneError i widgeten).
+        if (!body?.data?.attributes?.name) throw new DOMException('Failed to execute postMessage (HTTP 400: name saknas)', 'DataCloneError');
+        db.lastPatch = structuredClone(body);
+        Object.assign(wf.attributes, body.data.attributes);
         for (const [k, v] of Object.entries(body?.data?.relationships ?? {})) wf.relationships[k] = structuredClone(v);
         return { data: structuredClone(wf) };
       }
@@ -161,5 +165,5 @@ export function mockTransport({ role = 'admin', latency = 120 } = {}) {
     return `${wf.attributes.name}: Kommentera ${i >= 0 ? 'borttaget för' : 'tillagt för'} grupp ${g}`;
   }
 
-  return { mode: 'demo', request, simulateExternalChange, projectId: async () => PROJECT, email: async () => me };
+  return { mode: 'demo', request, simulateExternalChange, lastPatch: () => db.lastPatch, projectId: async () => PROJECT, email: async () => me };
 }

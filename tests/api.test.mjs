@@ -123,11 +123,36 @@ const t = await api.countTopics(avv.id, new Map(statuses.map((s) => [s.id, s.nam
 assert.equal(t.total, 137);
 assert.equal(Object.values(t.byStatus).reduce((a, b) => a + b, 0), 137);
 
-// Demo: skrivning tillåten och verifieras genom att läsa tillbaka
+// Demo: skrivning tillåten och verifieras genom att läsa tillbaka. Kroppen är hela arbetsflödet, som StreamBIM:s app skickar.
 assert.equal(api.canWrite().ok, true);
-const saved = await api.save(avv.id, { ...avv.permissions, close: ['g:2'] });
+const mt = mockTransport({ latency: 0 });
+const mapi = createApi(mt, apiCfg, settings);
+await mapi.init();
+const { workflows: mw } = await mapi.loadWorkflows();
+const mavv = mw.find((w) => w.name === 'Avvikelser');
+const saved = await mapi.save(mavv.id, { ...mavv.permissions, close: ['g:2'] });
 assert.equal(saved.verified, true);
 assert.deepEqual(saved.workflow.permissions.close, ['g:2']);
+const sent = mt.lastPatch();
+assert.equal(sent.data.attributes.name, 'Avvikelser');
+assert.deepEqual(Object.keys(sent.data.attributes).sort(), ['description', 'name', 'title']);
+assert.ok(!('for-creation' in sent.data.attributes) && !('workflow-type' in sent.data.attributes), 'readOnly-fält skickas inte');
+assert.ok(['general-access', 'can-comment', 'editors', 'assigned-to-group', 'labels', 'priority'].every((k) => k in sent.data.relationships), Object.keys(sent.data.relationships).join());
+assert.deepEqual(sent.data.relationships['can-close'].data, [{ type: 'groups', id: '2' }]);
+assert.ok(!('project' in sent.data.relationships));
+// Bara utkastets ändringar läggs på en färsk läsning: någon annans ändring under tiden skrivs inte över
+const egk = mw.find((w) => w.name === 'Egenkontroll EL');
+const db0 = await mt.request({ url: '/project-5364/api/v1/v2/workflows/9002' });
+db0.data.relationships['can-comment'].data.push({ type: 'groups', id: '7' });
+await mt.request({ url: '/project-5364/api/v1/v2/workflows/9002', method: 'PATCH', body: { data: { ...db0.data, attributes: { name: 'Egenkontroll EL' } } } });
+const s2 = await mapi.save(egk.id, { ...egk.permissions, close: ['g:4', 'g:5'] });
+assert.equal(s2.verified, true);
+assert.ok(s2.workflow.permissions.comment.includes('g:7'), 'samtidig ändring finns kvar');
+assert.deepEqual(s2.workflow.permissions.close, ['g:4', 'g:5']);
+// En kropp med bara relationer (det gamla sättet) avvisas av demoservern, och felet säger var svaret finns
+const partialApi = createApi(mt, apiCfg, { ...settings, write: { ...settings.write, workflowBody: 'partial' } });
+await partialApi.init(); await partialApi.loadWorkflows();
+await assert.rejects(partialApi.save('9004', { ...mw.find((w) => w.id === '9004').permissions, close: [] }), /konsol \(F12\)/);
 
 // Live: skrivspärrar (transporten låtsas vara live)
 const live = { ...mockTransport({ latency: 0 }), mode: 'live' };

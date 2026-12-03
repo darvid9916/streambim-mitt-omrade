@@ -173,6 +173,25 @@ export function patchBody(r, wf, after, mapping) {
   return { data: { type: r.type ?? 'workflows', id: String(r.id), relationships } };
 }
 
+// Det StreamBIM:s app skickar när ett arbetsflöde sparas (rendrao/models/workflow + serializers/application):
+// alla attribut och relationer som inte är readOnly. for-creation, can-edit, workflow-type, access,
+// creation-author och attachments är readOnly och skickas inte.
+export const WORKFLOW_ATTRS = ['name', 'description', 'positionless', 'title', 'due-days', 'cost', 'send-notification'];
+export const WORKFLOW_RELS = ['editors', 'workflow-classification', 'logo', 'assigned-to-user', 'assigned-to-group', 'labels', 'priority',
+  'topic-classifications', 'general-access', 'can-edit-assigned-to-and-due-date', 'can-be-assigned', 'can-set-cost', 'can-set-priority', 'can-close', 'can-comment'];
+
+/** Hela arbetsflödet som PATCH-kropp, som StreamBIM:s app skickar det, med de ändrade relationerna ersatta. */
+export function fullWorkflowBody(r, changed = {}) {
+  const attributes = {}, relationships = {};
+  for (const k of WORKFLOW_ATTRS) if (r?.attributes && k in r.attributes) attributes[k] = r.attributes[k];
+  for (const k of WORKFLOW_RELS) {
+    const rel = r?.relationships?.[k];
+    if (rel && 'data' in rel) relationships[k] = { data: rel.data == null ? null : structuredClone(rel.data) };
+  }
+  Object.assign(relationships, changed);
+  return { data: { type: r.type ?? 'workflows', id: String(r.id), attributes, relationships } };
+}
+
 /** Totalt antal i ett listsvar, om StreamBIM skickar det. */
 export function totalOf(doc) {
   const m = doc?.meta ?? {};

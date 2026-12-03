@@ -171,10 +171,21 @@ export function createApi(transport, apiCfg, settings) {
   async function save(wfId, after) {
     const allowed = canWrite();
     if (!allowed.ok) throw new Error(allowed.reason);
-    const r = raw.get(String(wfId));
-    if (!r) throw new Error(`Arbetsflöde ${wfId} är inte inläst.`);
-    const before = J.mapWorkflow(r, mapping);
-    const body = J.patchBody(r, before, after, mapping);
+    const loaded = raw.get(String(wfId));
+    if (!loaded) throw new Error(`Arbetsflöde ${wfId} är inte inläst.`);
+    // Läs flödet på nytt precis före sparningen och lägg bara på utkastets ändringar (tillagda/borttagna),
+    // så att ändringar som någon annan gjort sedan sidan lästes in inte skrivs över.
+    const r = J.rows(await get(url('workflow', { id: wfId })))[0] ?? loaded;
+    const orig = J.mapWorkflow(loaded, mapping), before = J.mapWorkflow(r, mapping);
+    const desired = {};
+    for (const p of PERM_KEYS) {
+      const want = after[p] ?? [], had = orig.permissions[p] ?? [];
+      const add = want.filter((k) => !had.includes(k)), del = had.filter((k) => !want.includes(k));
+      desired[p] = [...new Set([...before.permissions[p].filter((k) => !del.includes(k)), ...add])].sort();
+    }
+    const partial = J.patchBody(r, before, desired, mapping);
+    // Som StreamBIM:s egen app (model.save()): hela arbetsflödet med alla skrivbara fält. 'partial' = bara ändrade relationer.
+    const body = settings.write?.workflowBody === 'partial' ? partial : J.fullWorkflowBody(r, partial.data.relationships);
     // makeApiRequest släpper bara igenom HTTP 200. Ett fel här kan alltså ändå betyda att ändringen gick igenom.
     let callError = null;
     try {
@@ -184,9 +195,11 @@ export function createApi(transport, apiCfg, settings) {
     const fresh = J.rows(await get(url('workflow', { id: wfId })))[0];
     if (fresh) raw.set(String(wfId), fresh);
     const workflow = J.mapWorkflow(fresh ?? r, mapping);
-    const mismatch = PERM_KEYS.filter((p) => [...workflow.permissions[p]].sort().join() !== [...(after[p] ?? [])].sort().join());
-    const wanted = PERM_KEYS.filter((p) => [...before.permissions[p]].sort().join() !== [...(after[p] ?? [])].sort().join());
-    if (callError && wanted.every((p) => mismatch.includes(p))) throw new Error(callError); // inget gick igenom
+    const mismatch = PERM_KEYS.filter((p) => [...workflow.permissions[p]].sort().join() !== desired[p].join());
+    const wanted = PERM_KEYS.filter((p) => [...before.permissions[p]].sort().join() !== desired[p].join());
+    if (callError && wanted.every((p) => mismatch.includes(p))) {
+      throw new Error(`StreamBIM tog inte emot ändringen (svaret var inte 200: ${callError}). Svarets status och text står i webbläsarens konsol (F12) i StreamBIM-fliken, som en varning med XMLHttpRequest.`);
+    }
     return { workflow, verified: !mismatch.length, mismatch, callError };
   }
 
