@@ -17,7 +17,8 @@
     "topicStatuses": "{base}/topic-statuses?page[limit]=500&page[skip]=0",
     "topics": "{base}/topics?filter[workflow]={id}&page[limit]={limit}&page[skip]={skip}",
     "topicLabels": "{base}/topic-labels?page[limit]=500&page[skip]=0",
-    "topicPriorities": "{base}/topic-priorities?page[limit]=500&page[skip]=0"
+    "topicPriorities": "{base}/topic-priorities?page[limit]=500&page[skip]=0",
+    "checklists": "{base}/checklists?filter[isDraft]=false&filter[onWagon]=false&filter[skipStatuses]=true"
   },
   "fetchEachWorkflow": true,
   "topics": {
@@ -62,5 +63,6 @@
     "{base}/audit-logs?page[limit]=5&page[skip]=0",
     "{base}/events?page[limit]=5&page[skip]=0",
     "{base}/activities?page[limit]=5&page[skip]=0"
-  ]
+  ],
+  "_checklists": "Checklistor läses som StreamBIM:s egen app gör (store.query checklist, filter isDraft/onWagon/skipStatuses). Varje checklista pekar på ett arbetsflöde (workflow-type checklist) som håller redaktörer (editors), Kan se checklistans status (general-access) och Kan fylla i checklistan (can-be-assigned). StreamBIM sparar dem med workflow.save(), alltså samma PATCH som för arbetsflöden (rendrao/controllers/viewer/editchecklist, 2026-12-07)."
 }

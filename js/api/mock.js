@@ -47,6 +47,12 @@ const WORKFLOWS = [
     general: ['3', '7'], assign: ['7'], assignee: ['5', '6'], comment: ['3', '4', '7'], close: ['7'], priority: ['7'], cost: ['3'], edit: ['u:bim@example.com', 'u:besiktning@example.com'],
   }, 0],
 ];
+// Checklistor: [checklist-id, namn, arbetsflödes-id, behörigheter]. Behörigheterna ligger i checklistans arbetsflöde.
+const CHECKLISTS = [
+  ['71', 'Egenkontroll belysning', '9101', { general: ['4', '5'], assignee: ['5'], edit: ['u:bim@example.com', 'u:el1@example.com'] }],
+  ['72', 'Skyddsrond vecka', '9102', { general: ['1'], assignee: ['4'], edit: ['u:platschef@example.com'] }],
+  ['73', 'Slutbesiktning ventilation', '9103', { general: ['3', '6', '7'], assignee: ['6'], edit: ['u:besiktning@example.com'] }],
+];
 const FIELD = {
   general: 'general-access', assign: 'can-edit-assigned-to-and-due-date', assignee: 'can-be-assigned', comment: 'can-comment',
   close: 'can-close', priority: 'can-set-priority', cost: 'can-set-cost', edit: 'editors',
@@ -65,6 +71,12 @@ function buildDb() {
     relationships.priority = { data: { type: 'topic-priorities', id: '2' } };
     return { type: 'workflows', id, attributes: { name, description, 'workflow-type': 'workflow', title: '', 'for-creation': true }, relationships };
   });
+  for (const [, , wid, perms] of CHECKLISTS) {
+    const relationships = { 'assigned-to-group': { data: null }, 'assigned-to-user': { data: null }, labels: { data: [] }, priority: { data: { type: 'topic-priorities', id: '2' } } };
+    for (const f of Object.values(FIELD)) relationships[f] = { data: [] };
+    for (const [perm, list] of Object.entries(perms)) relationships[FIELD[perm]] = { data: list.map(ref) };
+    workflows.push({ type: 'workflows', id: wid, attributes: { name: '', description: '', 'workflow-type': 'checklist', title: '', 'for-creation': false }, relationships });
+  }
   const topics = [];
   let n = 1;
   for (const [wfId, , , , , count] of WORKFLOWS) {
@@ -101,14 +113,15 @@ export function mockTransport({ role = 'admin', latency = 120 } = {}) {
     if (!path.startsWith(BASE)) throw new Error(`404 ${path}`);
     const rest = path.slice(BASE.length);
     let m;
-    if (rest === '/workflows' && method === 'GET') return page(db.workflows, q);
+    if (rest === '/workflows' && method === 'GET') return page(db.workflows.filter((w) => w.attributes['workflow-type'] === 'workflow'), q);
+    if (rest === '/checklists' && method === 'GET') return { data: CHECKLISTS.map(([id, name, wid]) => ({ type: 'checklists', id, attributes: { name, 'is-draft': false }, relationships: { workflow: { data: { type: 'workflows', id: wid } } } })) };
     if ((m = rest.match(/^\/workflows\/([^/]+)$/))) {
       const wf = db.workflows.find((w) => w.id === m[1]);
       if (!wf) throw new Error('404 workflow');
       if (method === 'GET') return { data: structuredClone(wf) };
       if (method === 'PATCH') {
-        // Som vi misstänker att StreamBIM gör: hela arbetsflödet krävs (svar annat än 200 → DataCloneError i widgeten).
-        if (!body?.data?.attributes?.name) throw new DOMException('Failed to execute postMessage (HTTP 400: name saknas)', 'DataCloneError');
+        // Som vi misstänker att StreamBIM gör: hela arbetsflödet krävs (namnet får vara tomt, som i checklistornas arbetsflöden) (svar annat än 200 → DataCloneError i widgeten).
+        if (!('name' in (body?.data?.attributes ?? {}))) throw new DOMException('Failed to execute postMessage (HTTP 400: name saknas)', 'DataCloneError');
         db.lastPatch = structuredClone(body);
         Object.assign(wf.attributes, body.data.attributes);
         for (const [k, v] of Object.entries(body?.data?.relationships ?? {})) wf.relationships[k] = structuredClone(v);
@@ -157,7 +170,8 @@ export function mockTransport({ role = 'admin', latency = 120 } = {}) {
 
   /** Demo: låtsas att någon ändrar ett arbetsflöde direkt i StreamBIM (för att visa loggen). Returnerar en beskrivning. */
   function simulateExternalChange() {
-    const wf = db.workflows[Math.floor(Math.random() * db.workflows.length)];
+    const flows = db.workflows.filter((w) => w.attributes['workflow-type'] === 'workflow');
+    const wf = flows[Math.floor(Math.random() * flows.length)];
     const rel = wf.relationships['can-comment'];
     const g = GROUPS[Math.floor(Math.random() * GROUPS.length)][0];
     const i = rel.data.findIndex((d) => d.id === g);

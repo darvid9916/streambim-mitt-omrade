@@ -5,6 +5,8 @@ Adminverktyg för projektets arbetsflöden i StreamBIM:
 - **Överblick:** alla arbetsflöden med förvald ansvarig, antal ärenden, ärenden per status, grupper med behörighet och personer som kan redigera flödet.
 - **Gruppbehörigheter:** en matris med grupper och arbetsflöden för de sju ärendebehörigheterna (Allmän, Tilldela, Ansvarig, Kommentera, Stänga, Prioritet, Kostnad). **De ges bara till grupper.** Filtrera på grupp ("vad får grupp X göra?"), person (vad hen får via sina grupper) eller arbetsflöde ("vilka grupper får göra vad i flöde Y?").
 - **Redigera flöde:** vilka personer som får redigera varje arbetsflöde (mall och behörigheter). **Den rätten ges bara till enskilda personer**, aldrig till grupper.
+- **Checklistor:** för varje checklista vilka grupper som **Kan se checklistans status** och **Kan fylla i checklistan**, och vilka personer som är **checklistans redaktörer**, som under Redigera checklista i StreamBIM. Ändras här på samma sätt.
+- **Sök genom att skriva:** filtren (grupp/person, arbetsflöde) och fälten för att lägga till grupper och personer är sökbara: skriv en del av namnet och välj i listan eller tryck Enter. Varje flik har ett eget sökfält, och fältet behåller markören medan man skriver.
 - **Grupper:** medlemmar, deras roll i projektet och gruppens behörigheter. Projektadmin kan **lägga till och ta bort personer** i grupper.
 - **Redigering:** projektadmin och högre kan ändra behörigheter och gruppmedlemmar. Ändringarna samlas i ett utkast och visas före/efter. De skrivs till StreamBIM först efter en bekräftelse. Andra roller ser en skrivskyddad vy.
 - **Logg och export:** loggen visar ändringar av arbetsflödena, både de som sparats i widgeten (vem, när, vad, resultat) och de som gjorts **direkt i StreamBIM** (upptäckta genom jämförelse, se nedan). Gruppmedlemskap som ändrats i widgeten loggas också. Allt kan exporteras till Excel (behörigheter, arbetsflöden, medlemmar, logg) eller CSV.
@@ -48,6 +50,18 @@ Behörighetsfälten i ett arbetsflöde (`config/api.json` → `permissionFields`
 | `can-set-cost` | Sätta kostnad | Kost | grupper |
 | `editors` | Redigera flödet | Red | personer |
 
+## Checklistor
+
+StreamBIM lagrar en checklistas åtkomst i ett eget arbetsflöde (`workflow-type: checklist`) som checklistan pekar på (`relationships.workflow`). I StreamBIM:s datamodell (`rendrao/models/checklist`) är redaktörerna `workflow.editors`, Kan se checklistans status `workflow.generalAccess` och Kan fylla i checklistan `workflow.canBeAssigned`. StreamBIM:s egen app sparar dem med `workflow.save()`, så widgeten skriver dem med samma PATCH som för arbetsflöden, med samma utkast, granskning, omläsning och logg. Checklistorna läses som appen gör (`/checklists?filter[isDraft]=false&filter[onWagon]=false&filter[skipStatuses]=true`) och deras arbetsflöden med `/workflows/{id}`. Checklistornas arbetsflöden har tomt namn; widgeten visar checklistans namn.
+
+## Du själv som redigerare
+
+StreamBIM lägger alltid till den inloggade sist i listan över redigerare (och checklistans redaktörer), även om personen inte har rätten (Test 1, 2026-12-07: en redigerare som tagits bort av en annan användare syntes fortfarande för sig själv, men inte för andra). Därför:
+
+- ändringar som gäller din egen redigerarrätt kan aldrig upptäckas från ditt konto, men andra användare ser dem;
+- widgeten märker din egen post "(du · visas alltid)" när du bara står en gång och sist. Står du två gånger, eller inte sist, har du rätten på riktigt och posten märks "(du)";
+- du kan inte ta bort dig själv i widgeten, eftersom resultatet inte går att kontrollera. Be en annan projektadmin.
+
 ## Gruppmedlemmar
 
 Under fliken Grupper kan projektadmin lägga till och ta bort personer. Ändringarna hamnar i samma utkast som behörigheterna och sparas efter granskning. Regler, som i StreamBIM:s egen app:
@@ -66,7 +80,8 @@ StreamBIM har ingen historik för arbetsflöden som widgeten kan läsa. Widgeten
 - tiden är ett intervall: ändrat efter förra kontrollen, upptäckt vid den här;
 - widgetens egna sparningar tas in i ögonblicksbilden direkt, så de loggas inte två gånger;
 - ett arbetsflöde som inte kunde läsas helt jämförs inte, för att undvika falska ändringar;
-- bara arbetsflöden bevakas, inte ärenden eller annat i StreamBIM.
+- arbetsflöden och checklistornas åtkomst bevakas, inte ärenden, gruppmedlemskap som ändrats i StreamBIM eller annat;
+- ändringar av din egen redigerarrätt syns inte (se Du själv som redigerare).
 
 Loggen och ögonblicksbilden finns i den webbläsare där widgeten öppnas. Bevakningen startar första gången widgeten öppnas i en webbläsare. Om webbläsaren blockerar lagring för inbäddade sidor (vanligt när tredjepartscookies är blockerade) visar fliken Logg en varning: då finns jämförelsebilden bara kvar tills sidan laddas om. Tillåt cookies och webbplatsdata för `darvid9916.github.io` för att det ska fungera mellan besöken.
 

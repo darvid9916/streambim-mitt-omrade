@@ -39,6 +39,12 @@ export function mapGroupMember(r) {
   };
 }
 
+/** checklists-resurs → { id, name, workflowId }. Behörigheterna finns i checklistans arbetsflöde. */
+export function mapChecklist(r) {
+  const w = relData(r, 'workflow');
+  return { id: String(r.id), name: String(attr(r, 'name') ?? `Checklista ${r.id}`), workflowId: w?.id != null ? String(w.id) : null };
+}
+
 /** POST-kropp för att lägga till en person i en grupp, som StreamBIM:s egen app gör det. */
 export const memberBody = (groupId, userId) => ({
   data: {
@@ -127,6 +133,10 @@ export function mapWorkflow(r, mapping) {
     name: String(attr(r, 'name', 'title') ?? `Namnlöst arbetsflöde (${r.id})`),
     description: String(attr(r, 'description') ?? ''),
     type: String(attr(r, 'workflow-type') ?? ''),
+    kind: attr(r, 'workflow-type') === 'checklist' ? 'checklist' : 'workflow',
+    // Redigerare i den ordning StreamBIM skickar dem. StreamBIM lägger alltid till den inloggade sist i listan,
+    // så en person som står en gång, sist, kanske inte har rätten på riktigt (se app.js selfNote).
+    editorIds: (Array.isArray(relData(r, 'editors')) ? relData(r, 'editors') : []).map((d) => String(d.id)),
     defaultAssignee: g ? pkey('g', String(g.id)) : u ? pkey('u', String(u.id)) : null,
     permissions,
     settings: workflowSettings(r),

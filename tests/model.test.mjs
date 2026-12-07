@@ -87,4 +87,10 @@ const t2 = snapshotOf([{ ...wf, settings: { ...st, dueDays: 10, labels: ['1', '4
 assert.deepEqual(diffSnapshots(t1, t2).map((d) => `${d.field}|${JSON.stringify(d.before)}|${JSON.stringify(d.after)}`),
   ['Tidsfrist (dagar)|5|10', 'Utan position|false|true', 'Etiketter|["1"]|["1","4"]']);
 assert.deepEqual(diffSnapshots(snapshotOf([wf]), t2), [], 'äldre bild utan inställningar ger inga falska ändringar');
+// checklistornas namn på behörigheterna
+const { permLabel } = await import('../js/model.js');
+assert.equal(permLabel({ kind: 'checklist' }, 'general'), 'Kan se checklistans status');
+assert.equal(permLabel({ kind: 'checklist' }, 'assignee'), 'Kan fylla i checklistan');
+assert.equal(permLabel({ kind: 'checklist' }, 'edit'), 'Checklistans redaktörer');
+assert.equal(permLabel({ kind: 'workflow' }, 'general'), 'Allmän åtkomst');
 console.log('model: ok');

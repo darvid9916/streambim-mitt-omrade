@@ -73,9 +73,30 @@ export function createApi(transport, apiCfg, settings) {
     } catch { return null; }
   }
 
+  /**
+   * Checklistornas arbetsflöden. Varje checklista har ett eget arbetsflöde med redaktörer och behörigheter.
+   * store = true: spara råsvaren så att save() kan skriva dem (false i bevakningen medan ett utkast finns).
+   */
+  async function loadChecklistFlows({ store = true } = {}) {
+    const lists = J.rows(await get(url('checklists'))).map(J.mapChecklist).filter((c) => c.workflowId);
+    const out = await pool(lists, 4, async (c) => {
+      let r = null;
+      try { r = J.rows(await get(url('workflow', { id: c.workflowId })))[0] ?? null; } catch { r = null; }
+      if (r && store) raw.set(String(r.id), r);
+      const base = r ? J.mapWorkflow(r, mapping) : { id: c.workflowId, description: '', type: 'checklist', defaultAssignee: null, editorIds: [], permissions: Object.fromEntries(PERM_KEYS.map((p) => [p, []])), topics: null };
+      return { ...base, id: c.workflowId, kind: 'checklist', checklistId: c.id, listName: c.name, name: `Checklista: ${c.name}`, partial: !r };
+    });
+    // Flera checklistor kan i teorin dela arbetsflöde: visa det bara en gång.
+    const seen = new Set();
+    return out.filter((w) => !seen.has(w.id) && seen.add(w.id));
+  }
+  async function withChecklists(workflows, opts) {
+    try { return { workflows: [...workflows, ...await loadChecklistFlows(opts)], checklistError: null }; } catch (e) { return { workflows, checklistError: errText(e) }; }
+  }
+
   async function loadWorkflows({ refresh = false } = {}) {
     if (refresh || !listDoc) listDoc = await get(url('workflows'));
-    let resources = J.rows(listDoc);
+    let resources = J.rows(listDoc).filter((r) => J.attr(r, 'workflow-type') !== 'checklist');
     if (apiCfg.fetchEachWorkflow) {
       resources = await pool(resources, 4, async (r) => {
         try { return J.rows(await get(url('workflow', { id: r.id })))[0] ?? { ...r, partial: true }; } catch { return { ...r, partial: true }; }
@@ -88,18 +109,21 @@ export function createApi(transport, apiCfg, settings) {
       Object.keys(b.relationships ?? {}).length - Object.keys(a.relationships ?? {}).length)[0];
     mapping = J.resolveMapping(sample, apiCfg.permissionFields);
     // partial = bara listsvaret lästes. Då jämförs flödet inte mot ögonblicksbilden (loggen), för att undvika falska ändringar.
-    return { workflows: resources.map((r) => ({ ...J.mapWorkflow(r, mapping), partial: !!r.partial })), mapping };
+    const flows = resources.map((r) => ({ ...J.mapWorkflow(r, mapping), partial: !!r.partial }));
+    const { workflows, checklistError } = await withChecklists(flows, { store: true });
+    return { workflows, mapping, checklistError };
   }
 
   /** Läser alla arbetsflöden utan att röra det inlästa läget (används av bevakningen medan ett utkast finns). */
   async function peekWorkflows() {
-    let resources = J.rows(await get(url('workflows')));
+    let resources = J.rows(await get(url('workflows'))).filter((r) => J.attr(r, 'workflow-type') !== 'checklist');
     if (apiCfg.fetchEachWorkflow) {
       resources = await pool(resources, 4, async (r) => {
         try { return J.rows(await get(url('workflow', { id: r.id })))[0] ?? { ...r, partial: true }; } catch { return { ...r, partial: true }; }
       });
     }
-    return resources.map((r) => ({ ...J.mapWorkflow(r, mapping), partial: !!r.partial }));
+    const { workflows } = await withChecklists(resources.map((r) => ({ ...J.mapWorkflow(r, mapping), partial: !!r.partial })), { store: false });
+    return workflows;
   }
 
   async function loadMemberships() {

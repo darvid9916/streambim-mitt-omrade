@@ -22,6 +22,17 @@ export const PERMS = [
 export const PERM_KEYS = PERMS.map((p) => p.key);
 export const permOf = (key) => PERMS.find((p) => p.key === key);
 
+// Checklistor: StreamBIM lagrar checklistans behörigheter i ett eget arbetsflöde (workflow-type "checklist").
+// rendrao/models/checklist: editors = workflow.editors, canSeeChecklistStatus = workflow.generalAccess,
+// canFillOutChecklist = workflow.canBeAssigned. Etiketterna är StreamBIM:s egna (Redigera checklista).
+export const CHECKLIST_PERMS = [
+  { key: 'general', short: 'Se', label: 'Kan se checklistans status', help: 'Se checklistans status. Ges bara till grupper' },
+  { key: 'assignee', short: 'Fyll', label: 'Kan fylla i checklistan', help: 'Fylla i checklistan. Ges bara till grupper' },
+  { key: 'edit', short: 'Red', label: 'Checklistans redaktörer', help: 'Ändra checklistan och dess behörigheter. Ges bara till enskilda personer' },
+];
+/** Behörighetens namn, med checklistans egna namn när flödet hör till en checklista. */
+export const permLabel = (wf, perm) => (wf?.kind === 'checklist' ? CHECKLIST_PERMS.find((p) => p.key === perm)?.label : null) ?? permOf(perm)?.label ?? perm;
+
 // I StreamBIM:s datamodell (rendrao/models/workflow) är de sju ärendebehörigheterna listor med grupper,
 // medan "editors" (Redigera flödet) är en lista med användare. Widgeten följer samma uppdelning.
 export const GROUP_PERMS = PERMS.filter((p) => p.key !== 'edit');

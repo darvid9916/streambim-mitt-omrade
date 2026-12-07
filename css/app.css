@@ -47,7 +47,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button.ghost { background: none; }
 button.link { background: none; border: 0; padding: 0; color: var(--accent); text-align: left; }
 button.link:hover { text-decoration: underline; }
-input[type=search] { min-width: 160px; }
+input[type=search] { min-width: 200px; }
 label.check { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
 
 .toolbar { display: flex; gap: 8px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
@@ -127,3 +127,11 @@ button.small { padding: 1px 8px; font-size: 11px; }
 .members tr.removed td { text-decoration: line-through; opacity: .6; }
 .members .c { text-align: right; }
 tr.ext td { background: var(--warn-bg); }
+
+/* Sökbara listor (skriv för att söka) */
+.pickerwrap { display: inline-flex; max-width: 100%; }
+input.picker { min-width: 0; width: 240px; max-width: 100%; }
+input.picker.add { width: 220px; margin-top: 4px; }
+.chip.self { outline: 1px dashed var(--muted); }
+.chip.group { border: 1px solid var(--g); padding: 1px 4px 1px 8px; margin: 2px 4px 2px 0; display: inline-flex; gap: 4px; align-items: center; }
+.checklists td { vertical-align: top; }
