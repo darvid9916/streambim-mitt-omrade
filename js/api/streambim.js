@@ -16,7 +16,7 @@
 //   probe()                      → diagnostikrapport, bara läsning
 
 import * as J from '../jsonapi.js';
-import { PERM_KEYS, groupLock } from '../model.js';
+import { PERM_KEYS, groupLock, parsePkey } from '../model.js';
 import { errText } from './transport.js';
 
 export async function pool(items, n, fn) {
@@ -213,6 +213,22 @@ export function createApi(transport, apiCfg, settings) {
     return { ok: true, reason: '' };
   }
 
+  // StreamBIM lägger alltid till den inloggade sist bland redigerarna i svaret, även när personen inte är sparad
+  // som redigerare (Test 1, 2026-12-07). Den posten får aldrig skickas tillbaka, annars blir man redigerare på
+  // riktigt bara av att spara något annat. transport.selfAppended styr det (live: ja, demo: nej).
+  const appendsSelf = () => transport.selfAppended ?? transport.mode === 'live';
+  const editField = () => mapping?.fields?.edit?.[0] ?? 'editors';
+  /** De redigerare som verkligen är sparade i resursen (utan den inloggade som StreamBIM lagt till sist). */
+  function storedEditors(res) {
+    const d = res?.relationships?.[editField()]?.data;
+    let ids = Array.isArray(d) ? d.map((x) => String(x.id)) : [];
+    const me = String(email ?? '').toLowerCase();
+    if (appendsSelf() && me && ids.length && ids[ids.length - 1].toLowerCase() === me) ids = ids.slice(0, -1);
+    return [...new Set(ids)].map((id) => `u:${id}`).sort();
+  }
+  /** Behörigheterna som de är sparade (edit = storedEditors). */
+  const storedPerms = (res) => ({ ...J.mapWorkflow(res, mapping).permissions, edit: storedEditors(res) });
+
   async function save(wfId, after) {
     const allowed = canWrite();
     if (!allowed.ok) throw new Error(allowed.reason);
@@ -221,16 +237,19 @@ export function createApi(transport, apiCfg, settings) {
     // Läs flödet på nytt precis före sparningen och lägg bara på utkastets ändringar (tillagda/borttagna),
     // så att ändringar som någon annan gjort sedan sidan lästes in inte skrivs över.
     const r = J.rows(await get(url('workflow', { id: wfId })))[0] ?? loaded;
-    const orig = J.mapWorkflow(loaded, mapping), before = J.mapWorkflow(r, mapping);
+    const orig = J.mapWorkflow(loaded, mapping), before = storedPerms(r);
     const desired = {};
     for (const p of PERM_KEYS) {
       const want = after[p] ?? [], had = orig.permissions[p] ?? [];
       const add = want.filter((k) => !had.includes(k)), del = had.filter((k) => !want.includes(k));
-      desired[p] = [...new Set([...before.permissions[p].filter((k) => !del.includes(k)), ...add])].sort();
+      desired[p] = [...new Set([...before[p].filter((k) => !del.includes(k)), ...add])].sort();
     }
-    const partial = J.patchBody(r, before, desired, mapping);
+    const partial = J.patchBody(r, { permissions: before }, desired, mapping);
+    const changed = { ...partial.data.relationships };
+    // Skicka alltid de sparade redigerarna, aldrig den inloggade som StreamBIM bara lagt till i svaret.
+    if (appendsSelf() && !changed[editField()]) changed[editField()] = { data: before.edit.map((k) => ({ type: 'users', id: parsePkey(k).id })) };
     // Som StreamBIM:s egen app (model.save()): hela arbetsflödet med alla skrivbara fält. 'partial' = bara ändrade relationer.
-    const body = settings.write?.workflowBody === 'partial' ? partial : J.fullWorkflowBody(r, partial.data.relationships);
+    const body = settings.write?.workflowBody === 'partial' ? { data: { ...partial.data, relationships: changed } } : J.fullWorkflowBody(r, changed);
     // makeApiRequest släpper bara igenom HTTP 200. Ett fel här kan alltså ändå betyda att ändringen gick igenom.
     let callError = null;
     try {
@@ -240,8 +259,9 @@ export function createApi(transport, apiCfg, settings) {
     const fresh = J.rows(await get(url('workflow', { id: wfId })))[0];
     if (fresh) raw.set(String(wfId), fresh);
     const workflow = J.mapWorkflow(fresh ?? r, mapping);
-    const mismatch = PERM_KEYS.filter((p) => [...workflow.permissions[p]].sort().join() !== desired[p].join());
-    const wanted = PERM_KEYS.filter((p) => [...before.permissions[p]].sort().join() !== desired[p].join());
+    const now = storedPerms(fresh ?? r);
+    const mismatch = PERM_KEYS.filter((p) => [...now[p]].sort().join() !== desired[p].join());
+    const wanted = PERM_KEYS.filter((p) => [...before[p]].sort().join() !== desired[p].join());
     if (callError && wanted.every((p) => mismatch.includes(p))) {
       throw new Error(`StreamBIM tog inte emot ändringen (svaret var inte 200: ${callError}). Svarets status och text står i webbläsarens konsol (F12) i StreamBIM-fliken, som en varning med XMLHttpRequest.`);
     }

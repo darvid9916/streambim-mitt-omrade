@@ -60,7 +60,8 @@ StreamBIM lägger alltid till den inloggade sist i listan över redigerare (och 
 
 - ändringar som gäller din egen redigerarrätt kan aldrig upptäckas från ditt konto, men andra användare ser dem;
 - widgeten märker din egen post "(du · visas alltid)" när du bara står en gång och sist. Står du två gånger, eller inte sist, har du rätten på riktigt och posten märks "(du)";
-- du kan inte ta bort dig själv i widgeten, eftersom resultatet inte går att kontrollera. Be en annan projektadmin.
+- när widgeten sparar skickas bara de redigerare som verkligen är sparade, aldrig den inloggade som StreamBIM lagt till sist. Annars blev man redigerare på riktigt bara av att spara något annat (upptäckt vid provsparning i Test 1, 2026-12-07; StreamBIM:s egen app gör likadant). Kontrollen efter sparningen jämför också med de sparade redigerarna;
+- där du har rätten på riktigt ("(du)") kan du ta bort dig själv. Där du bara visas finns inget att ta bort.
 
 ## Gruppmedlemmar
 

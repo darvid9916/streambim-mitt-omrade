@@ -96,7 +96,7 @@ function buildDb() {
   return { workflows, topics, memberships, nextMemberId: mid };
 }
 
-export function mockTransport({ role = 'admin', latency = 120 } = {}) {
+export function mockTransport({ role = 'admin', latency = 120, injectSelf = false } = {}) {
   const db = buildDb();
   const me = role === 'admin' ? 'admin@example.com' : 'platschef@example.com';
   const wait = () => new Promise((r) => setTimeout(r, latency * (0.5 + Math.random())));
@@ -118,7 +118,12 @@ export function mockTransport({ role = 'admin', latency = 120 } = {}) {
     if ((m = rest.match(/^\/workflows\/([^/]+)$/))) {
       const wf = db.workflows.find((w) => w.id === m[1]);
       if (!wf) throw new Error('404 workflow');
-      if (method === 'GET') return { data: structuredClone(wf) };
+      if (method === 'GET') {
+        const out = structuredClone(wf);
+        // Som StreamBIM: den inloggade läggs alltid till sist bland redigerarna i svaret.
+        if (injectSelf) out.relationships.editors = { data: [...(out.relationships.editors?.data ?? []), { type: 'users', id: me }] };
+        return { data: out };
+      }
       if (method === 'PATCH') {
         // Som vi misstänker att StreamBIM gör: hela arbetsflödet krävs (namnet får vara tomt, som i checklistornas arbetsflöden) (svar annat än 200 → DataCloneError i widgeten).
         if (!('name' in (body?.data?.attributes ?? {}))) throw new DOMException('Failed to execute postMessage (HTTP 400: name saknas)', 'DataCloneError');
@@ -179,5 +184,5 @@ export function mockTransport({ role = 'admin', latency = 120 } = {}) {
     return `${wf.attributes.name}: Kommentera ${i >= 0 ? 'borttaget för' : 'tillagt för'} grupp ${g}`;
   }
 
-  return { mode: 'demo', request, simulateExternalChange, lastPatch: () => db.lastPatch, projectId: async () => PROJECT, email: async () => me };
+  return { mode: 'demo', selfAppended: injectSelf, request, simulateExternalChange, lastPatch: () => db.lastPatch, projectId: async () => PROJECT, email: async () => me };
 }

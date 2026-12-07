@@ -92,8 +92,8 @@ function selfNote(wf, perm, k) {
   const n = ids.filter((x) => x === me).length;
   const real = n >= 2 || (n === 1 && ids[ids.length - 1] !== me);
   return real
-    ? { short: 'du', title: 'Du har rätten. StreamBIM visar dessutom alltid dig själv i listan när du är inloggad.' }
-    : { short: 'du · visas alltid', title: 'StreamBIM visar alltid dig själv här när du är inloggad, även om du inte har rätten. Om du har den på riktigt syns bara för andra. Ändringar som gäller dig själv kan därför inte upptäckas från ditt konto.' };
+    ? { real: true, short: 'du', title: 'Du har rätten. StreamBIM visar dessutom alltid dig själv i listan när du är inloggad.' }
+    : { real: false, short: 'du · visas alltid', title: 'StreamBIM visar alltid dig själv här när du är inloggad, även om du inte har rätten. Om du har den på riktigt syns bara för andra. Ändringar som gäller dig själv kan därför inte upptäckas från ditt konto.' };
 }
 const un = (id) => S.users.get(id)?.name ?? id;
 const byName = (a, b) => a.name.localeCompare(b.name, 'sv');
@@ -434,7 +434,7 @@ function chipCell(wf, perm) {
     const on = has(wf, S.draft, perm, k), changed = isChanged(wf, S.draft, perm, k);
     const wrong = !allowedFor(perm, parsePkey(k).kind);
     const self = selfNote(wf, perm, k);
-    const lockSelf = self && on && !changed; // ta inte bort dig själv här: StreamBIM visar dig ändå, så det går inte att kontrollera
+    const lockSelf = self && !self.real && on && !changed; // du visas bara (StreamBIM lägger till dig): det finns inget att ta bort
     const title = self ? self.title : wrong ? (kind === 'u' ? 'En grupp ska inte ha den här rätten. Ta bort den och ge rätten till personer i stället.' : 'En enskild person ska inte ha den här rätten. Ta bort den och ge rätten till en grupp i stället.')
       : kind === 'u' ? S.users.get(parsePkey(k).id)?.email ?? '' : `${memberNames(parsePkey(k).id)}`;
     return h('span', { class: `chip ${kind === 'u' ? 'person' : 'group'}${changed ? (on ? ' added' : ' removed') : ''}${wrong ? ' legacy' : ''}${self ? ' self' : ''}`, title },
@@ -618,7 +618,7 @@ async function saveDraft(saveBtn, confirmBox, result) {
     let outcome, ok = false;
     try {
       const res = await S.api.save(wf.id, wfAfter(wf, S.draft));
-      Object.assign(wf, { permissions: res.workflow.permissions });
+      Object.assign(wf, { permissions: res.workflow.permissions, editorIds: res.workflow.editorIds });
       const d = { ...S.draft }; delete d[wf.id]; S.draft = d;
       saved.push(wf.id);
       ok = res.verified;

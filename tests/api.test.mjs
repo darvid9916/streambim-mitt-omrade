@@ -219,4 +219,22 @@ const { snapshotOf, diffSnapshots } = await import('../js/model.js');
 const diff = diffSnapshots(snapshotOf(first.workflows), snapshotOf(second.workflows));
 assert.equal(diff.length, 1);
 assert.equal(diff[0].perm, 'comment');
+// StreamBIM lägger till den inloggade sist bland redigerarna. Den posten får inte skickas tillbaka vid sparning.
+const it = mockTransport({ latency: 0, injectSelf: true });
+const iapi = createApi(it, apiCfg, settings);
+await iapi.init();
+const { workflows: iw } = await iapi.loadWorkflows();
+const ib = iw.find((w) => w.checklistId === '71');
+assert.ok(ib.permissions.edit.includes('u:admin@example.com'), 'visas som redigerare');
+const r1 = await iapi.save(ib.id, { ...ib.permissions, general: ['g:1', 'g:4', 'g:5'] });
+assert.equal(r1.verified, true, JSON.stringify(r1.mismatch));
+assert.deepEqual(it.lastPatch().data.relationships.editors.data.map((d) => d.id), ['bim@example.com', 'el1@example.com'], 'den inloggade skickas inte med');
+// Sparad redigerare som tar bort sig själv
+await it.request({ url: '/project-5364/api/v1/v2/workflows/9102', method: 'PATCH', body: { data: { id: '9102', attributes: { name: '' }, relationships: { editors: { data: [{ type: 'users', id: 'admin@example.com' }, { type: 'users', id: 'platschef@example.com' }] } } } } });
+const { workflows: iw2 } = await iapi.loadWorkflows({ refresh: true });
+const sk = iw2.find((w) => w.id === '9102');
+assert.deepEqual(sk.editorIds, ['admin@example.com', 'platschef@example.com', 'admin@example.com']);
+const r2 = await iapi.save(sk.id, { ...sk.permissions, edit: ['u:platschef@example.com'] });
+assert.equal(r2.verified, true, JSON.stringify(r2.mismatch));
+assert.deepEqual(it.lastPatch().data.relationships.editors.data.map((d) => d.id), ['platschef@example.com']);
 console.log('api: ok');
