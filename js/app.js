@@ -6,7 +6,7 @@
 import {
   PERMS, PERM_KEYS, GROUP_PERMS, GROUP_PERM_KEYS, CHECKLIST_PERMS, permLabel, allowedFor, permOf, levelName, canEdit, pkey, parsePkey, effective, has, isChanged,
   toggle, changes, changeCount, wfAfter, linkedPrincipals, principals, principalName, userRights, flatMatrix, toCsv,
-  membersOf, toggleMember, memberChanges, memberChangeCount, groupLock, adminProblem, snapshotOf, diffSnapshots,
+  membersOf, toggleMember, memberChanges, memberChangeCount, groupLock, adminProblem, snapshotOf, diffSnapshots, accessFor, isAccessGroup,
 } from './model.js';
 import { createApi, pool } from './api/streambim.js';
 import { liveTransport, errText } from './api/transport.js';
@@ -15,7 +15,7 @@ import { readLog, appendLog, clearLog, readSnapshot, writeSnapshot, storageOk, L
 import { xlsx } from './xlsx.js';
 
 const S = {
-  api: null, transport: null, settings: null, apiCfg: null, mode: 'live', projectId: '', email: '', level: null, editable: false,
+  api: null, transport: null, settings: null, apiCfg: null, mode: 'live', projectId: '', email: '', level: null, editable: false, access: null, canMembers: false,
   workflows: [], groups: [], users: new Map(), memberSource: '', statuses: [], mapping: null, topics: new Map(),
   draft: {}, mdraft: {}, tab: 'overview', expanded: false, openGroups: new Set(), check: null,
   filter: { who: '', wf: '', q: '', qOverview: '', qMatrix: '', qEditors: '', qChecklists: '', qGroups: '', onlyWithRights: true, perms: new Set(GROUP_PERM_KEYS), log: { src: 'all', period: 'all', q: '' } },
@@ -41,6 +41,8 @@ const pn = (key) => principalName(key, S.groups, S.users);
 const flows = () => S.workflows.filter((w) => w.kind !== 'checklist');
 const lists = () => S.workflows.filter((w) => w.kind === 'checklist');
 const wfById = (id) => S.workflows.find((w) => w.id === id);
+/** Grupper som kan få behörigheter. Åtkomstgrupperna (settings.access) styr bara widgeten och hålls utanför. */
+const permGroups = () => S.groups.filter((g) => !isAccessGroup(g, S.access?.groups));
 const userLabel = (u) => `${u.name}${u.email !== u.name ? ` · ${u.email}` : ''}`;
 
 /**
@@ -130,7 +132,7 @@ async function boot() {
     const embedded = window.parent !== window;
     let transport;
     if (q.has('mock') || !embedded) {
-      transport = mockTransport({ role: q.get('roll') === 'anvandare' ? 'user' : 'admin' });
+      transport = mockTransport({ role: { anvandare: 'user', redigerare: 'editor', ingen: 'none' }[q.get('roll')] ?? 'admin' });
       $('demoBadge').hidden = false;
     } else {
       await Promise.race([window.StreamBIM.connectToParent(window.parent, {}),
@@ -143,9 +145,20 @@ async function boot() {
     $('who').textContent = 'Läser arbetsflöden…';
     const info = await S.api.init();
     S.projectId = info.projectId; S.email = info.email;
-    const [level, wf, gr, statuses, names] = await Promise.all([S.api.myLevel(), S.api.loadWorkflows(), S.api.loadGroups(), S.api.loadStatuses(), S.api.loadNames()]);
+    // Åtkomst först: den som inte är projektadmin släpps bara in via åtkomstgrupperna (settings.access).
+    S.level = await S.api.myLevel();
+    let gr = null;
+    if (!canEdit(S.level, S.settings.editMinLevel)) {
+      try { gr = await S.api.loadGroups(); } catch (e) { S.accessError = errText(e); }
+    }
+    S.access = accessFor({ level: S.level, email: S.email, groups: gr?.groups ?? [] }, S.settings.access, S.settings.editMinLevel);
+    if (!S.access.view) { renderNoAccess(); return; }
+    const [wf, gr2, statuses, names] = await Promise.all([S.api.loadWorkflows(), gr ?? S.api.loadGroups(), S.api.loadStatuses(), S.api.loadNames()]);
+    gr = gr2;
     S.names = names;
-    S.level = level; S.editable = canEdit(level, S.settings.editMinLevel);
+    S.access = accessFor({ level: S.level, email: S.email, groups: gr.groups }, S.settings.access, S.settings.editMinLevel);
+    S.editable = S.access.edit;
+    S.canMembers = S.access.admin; // gruppmedlemmar (och därmed vem som får åtkomst) ändras bara av projektadmin
     S.workflows = wf.workflows.sort(byName); S.mapping = wf.mapping; S.checklistError = wf.checklistError;
     S.groups = gr.groups.sort(byName); S.users = gr.users; S.memberSource = gr.memberSource; S.statuses = statuses;
     detectExternalChanges();
@@ -166,17 +179,40 @@ function renderHeader() {
   $('who').textContent = `${S.email} · ${project}`;
   const b = $('roleBadge');
   b.hidden = false;
-  b.textContent = S.editable ? `${levelName(S.level)} · kan redigera` : `${levelName(S.level)} · skrivskyddad`;
+  const via = S.access && !S.access.admin && S.access.view ? ` (via ${S.access.groups[S.access.via]?.name})` : '';
+  b.textContent = !S.access?.view ? `${levelName(S.level)} · ingen åtkomst` : S.editable ? `${levelName(S.level)} · kan redigera${via}` : `${levelName(S.level)} · skrivskyddad${via}`;
   b.className = `badge ${S.editable ? 'ok' : 'ro'}`;
+}
+
+const demoLinks = () => (S.mode === 'demo' ? h('p', null, h('strong', null, 'Demoläge.'), ' Påhittade arbetsflöden, grupper och personer. Ändringar sparas bara i webbläsaren. Prova som ',
+  h('a', { href: '?mock=1' }, 'projektadmin'), ' · ', h('a', { href: '?mock=1&roll=redigerare' }, 'med i "redigera"'), ' · ',
+  h('a', { href: '?mock=1&roll=anvandare' }, 'med i "se"'), ' · ', h('a', { href: '?mock=1&roll=ingen' }, 'utan åtkomst'), '.') : null);
+
+/** Den som inte är projektadmin och inte är med i någon åtkomstgrupp ser bara det här. Inget mer läses. */
+function renderNoAccess() {
+  renderHeader();
+  document.querySelector('nav.tabs').hidden = true;
+  document.querySelector('main').hidden = true;
+  const a = S.settings.access ?? {};
+  notice([
+    h('p', null, h('strong', null, 'Du har inte åtkomst till Mitt område. '), S.level == null
+      ? 'Din roll i projektet kunde inte läsas, och du är inte med i någon av widgetens åtkomstgrupper.'
+      : `Widgeten är till för projektadmin, och du är ${levelName(S.level).toLowerCase()} i projektet.`),
+    a.viewGroup || a.editGroup ? h('p', null, 'En projektadmin kan ge dig åtkomst genom att lägga till dig i gruppen ',
+      a.viewGroup ? h('strong', null, a.viewGroup) : null, a.viewGroup ? ' (se)' : null, a.viewGroup && a.editGroup ? ' eller ' : null,
+      a.editGroup ? h('strong', null, a.editGroup) : null, a.editGroup ? ' (redigera)' : null, ' i projektet.') : null,
+    S.accessError ? h('p', { class: 'muted small' }, `Grupperna kunde inte läsas: ${S.accessError}`) : null,
+    demoLinks(),
+  ].filter(Boolean), 'warn');
 }
 
 function renderNotices() {
   const items = [];
-  if (S.mode === 'demo') items.push(h('p', null, h('strong', null, 'Demoläge.'), ' Påhittade arbetsflöden, grupper och personer. Ändringar sparas bara i webbläsaren. ',
-    h('a', { href: '?mock=1&roll=anvandare' }, 'Prova som vanlig användare'), ' · ', h('a', { href: '?mock=1' }, 'som projektadmin'), '.'));
-  if (!S.editable) items.push(h('p', null, S.level == null
-    ? 'Kunde inte läsa din roll i projektet, så vyn är skrivskyddad.'
-    : `Du är ${levelName(S.level).toLowerCase()} i projektet. Bara projektadmin och högre kan ändra behörigheter och grupper, så vyn är skrivskyddad.`));
+  if (S.mode === 'demo') items.push(demoLinks());
+  const viaName = S.access?.groups?.[S.access?.via]?.name;
+  if (S.access?.via === 'view') items.push(h('p', null, `Du ser widgeten eftersom du är med i gruppen "${viaName}". Vyn är skrivskyddad.`));
+  if (S.access?.via === 'edit') items.push(h('p', null, `Du får ändra behörigheter i arbetsflöden och checklistor eftersom du är med i gruppen "${viaName}". `,
+    'StreamBIM avgör ändå vad ditt konto får spara: en ändring som StreamBIM inte tillåter visas som misslyckad när du sparar. Gruppmedlemmar ändras bara av projektadmin.'));
   const unverified = PERM_KEYS.filter((p) => !S.mapping.verified[p]);
   if (S.mode === 'live' && unverified.length) {
     const missing = unverified.filter((p) => !S.mapping.fields[p].length);
@@ -250,7 +286,7 @@ function renderOverview() {
   paint(sec,
     h('div', { class: 'toolbar' },
       h('input', { type: 'search', placeholder: 'Sök arbetsflöde…', value: S.filter.qOverview, dataset: { focus: 'q-overview' }, oninput: (e) => { S.filter.qOverview = e.target.value; renderOverview(); } }),
-      h('span', { class: 'muted small' }, `${flows().length} arbetsflöden · ${lists().length} checklistor · ${S.groups.length} grupper · ${S.users.size} användare`),
+      h('span', { class: 'muted small' }, `${flows().length} arbetsflöden · ${lists().length} checklistor · ${permGroups().length} grupper · ${S.users.size} användare`),
       h('span', { class: 'grow' }),
       exportButtons()),
     h('div', { class: 'scroll' }, h('table', { class: 'grid' },
@@ -283,7 +319,7 @@ const legacyUserRows = (rows, wfs) => rows.filter((r) => r.kind === 'u' && wfs.s
 /** Grupper och personer för filtret "Grupp/person" (sökbart). */
 function whoItems() {
   return [
-    ...S.groups.map((g) => ({ value: pkey('g', g.id), label: `${g.name} · grupp` })),
+    ...permGroups().map((g) => ({ value: pkey('g', g.id), label: `${g.name} · grupp` })),
     ...activeUsers().map((u) => ({ value: pkey('u', u.id), label: `${userLabel(u)} · person` })),
   ];
 }
@@ -294,7 +330,7 @@ function renderMatrix() {
   const perms = GROUP_PERMS.filter((p) => f.perms.has(p.key));
   const q = f.qMatrix.toLowerCase();
   const wfs = flows().filter((w) => (!f.wf || w.id === f.wf) && (!q || !f.who || w.name.toLowerCase().includes(q)));
-  const all = principals(flows(), S.groups, S.users, S.draft);
+  const all = principals(flows(), permGroups(), S.users, S.draft);
   const groupRows = [...all.filter((r) => r.kind === 'g'), ...legacyUserRows(all, flows())];
 
   const controls = h('div', { class: 'toolbar wrap' },
@@ -444,7 +480,7 @@ function chipCell(wf, perm) {
   const cur = new Set(effective(wf, S.draft, perm));
   const items = kind === 'u'
     ? activeUsers().filter((u) => !cur.has(pkey('u', u.id))).map((u) => ({ value: pkey('u', u.id), label: userLabel(u) }))
-    : S.groups.filter((g) => !cur.has(pkey('g', g.id))).map((g) => ({ value: pkey('g', g.id), label: g.name }));
+    : permGroups().filter((g) => !cur.has(pkey('g', g.id))).map((g) => ({ value: pkey('g', g.id), label: g.name }));
   const add = S.editable ? picker({ items, cls: 'add', focusKey: `add-${wf.id}-${perm}`, placeholder: kind === 'u' ? '+ Lägg till person…' : '+ Lägg till grupp…',
     onpick: (v) => edit(() => { S.draft = toggle(S.draft, wf, perm, v, true); }) }) : null;
   return [chips.length ? chips : h('span', { class: 'muted' }, kind === 'u' ? 'Ingen person' : 'Ingen grupp'), add ? h('div', null, add) : null];
@@ -483,10 +519,14 @@ function edit(fn) {
 // ---------- D. Grupper och medlemmar ----------
 function renderGroups() {
   const q = S.filter.qGroups.toLowerCase();
-  const canChangeMembers = S.editable && S.memberSource === 'group-members';
-  const cards = S.groups.filter((g) => !q || g.name.toLowerCase().includes(q) || membersOf(g, S.mdraft).some((id) => id.toLowerCase().includes(q) || un(id).toLowerCase().includes(q)))
+  const canChangeMembers = S.canMembers && S.memberSource === 'group-members';
+  const ag = S.access?.groups ?? {};
+  // Åtkomstgrupperna först.
+  const ordered = [ag.edit, ag.view].filter(Boolean).concat(S.groups.filter((g) => !isAccessGroup(g, ag)));
+  const cards = ordered.filter((g) => !q || g.name.toLowerCase().includes(q) || membersOf(g, S.mdraft).some((id) => id.toLowerCase().includes(q) || un(id).toLowerCase().includes(q)))
     .map((g) => {
       const k = pkey('g', g.id);
+      const accessKind = g.id === ag.edit?.id ? 'edit' : g.id === ag.view?.id ? 'view' : null;
       const inFlows = flows().map((wf) => [wf, GROUP_PERMS.filter((p) => has(wf, S.draft, p.key, k))]).filter(([, ps]) => ps.length);
       const inLists = lists().map((wf) => [wf, CHECKLIST_PERMS.filter((p) => p.key !== 'edit' && has(wf, S.draft, p.key, k))]).filter(([, ps]) => ps.length);
       const cur = membersOf(g, S.mdraft);
@@ -510,8 +550,9 @@ function renderGroups() {
       const addSel = editableHere ? picker({ items: activeUsers().filter((u) => !cur.includes(u.id)).map((u) => ({ value: u.id, label: userLabel(u) })), cls: 'add', focusKey: `addm-${g.id}`,
         placeholder: '+ Lägg till person i gruppen…', onpick: (v) => edit(() => { S.mdraft = toggleMember(S.mdraft, g, v, true); }) }) : null;
       const card = h('details', { class: 'card', open: S.openGroups.has(g.id) || !!pending },
-        h('summary', null, h('strong', null, g.name), h('span', { class: 'muted small' }, ` · ${cur.length} medlemmar · ${inFlows.length} arbetsflöden${inLists.length ? ` · ${inLists.length} checklistor` : ''}`),
+        h('summary', null, h('strong', null, g.name), h('span', { class: 'muted small' }, ` · ${cur.length} ${cur.length === 1 ? 'medlem' : 'medlemmar'}${accessKind ? ' ' : ` · ${inFlows.length} arbetsflöden${inLists.length ? ` · ${inLists.length} checklistor` : ''}`}`),
           pending ? h('span', { class: 'chip changedchip' }, `${pending.added.length + pending.removed.length} osparade`) : null,
+          accessKind ? h('span', { class: 'chip access' }, accessKind === 'edit' ? 'åtkomst: redigera widgeten' : 'åtkomst: se widgeten') : null,
           lock ? h('span', { class: 'chip' }, 'skrivskyddad') : null),
         g.memberError ? h('p', { class: 'error' }, `Medlemmar kunde inte läsas: ${g.memberError}`) : null,
         lock && S.editable ? h('p', { class: 'muted small' }, lock) : null,
@@ -520,17 +561,34 @@ function renderGroups() {
           h('thead', null, h('tr', null, h('th', null, 'Namn'), h('th', null, 'E-post'), h('th', null, 'Roll i projektet'), h('th', null, 'I gruppen'), editableHere ? h('th', null, '') : null)),
           h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: 5, class: 'muted' }, 'Inga medlemmar.')))),
         addSel ? h('div', { class: 'toolbar' }, addSel) : null,
-        h('p', { class: 'small' }, h('span', { class: 'tag g' }, 'Gruppbehörigheter'), ' ', inFlows.length
-          ? inFlows.map(([wf, ps]) => h('span', { class: 'chip' }, `${wf.name}: ${ps.map((p) => p.short).join(' ')}`)) : 'inga'),
-        inLists.length ? h('p', { class: 'small' }, h('span', { class: 'tag g' }, 'Checklistor'), ' ', inLists.map(([wf, ps]) => h('span', { class: 'chip', title: ps.map((p) => p.label).join(', ') }, `${wf.listName}: ${ps.map((p) => p.short).join(' ')}`))) : null,
-        h('button', { class: 'link', type: 'button', onclick: () => { S.filter.who = k; S.filter.wf = ''; setTab('matrix'); } }, 'Ändra gruppens behörigheter →'));
+        accessKind ? h('p', { class: 'small' }, accessKind === 'edit'
+          ? 'Medlemmarna får öppna Mitt område och ändra behörigheter i arbetsflöden och checklistor. '
+          : 'Medlemmarna får öppna Mitt område och se allt, men inte ändra något. ',
+          'Gruppen styr bara widgeten och ger ingen behörighet i StreamBIM. Projektadmin har alltid full åtkomst.') : [
+          h('p', { class: 'small' }, h('span', { class: 'tag g' }, 'Gruppbehörigheter'), ' ', inFlows.length
+            ? inFlows.map(([wf, ps]) => h('span', { class: 'chip' }, `${wf.name}: ${ps.map((p) => p.short).join(' ')}`)) : 'inga'),
+          inLists.length ? h('p', { class: 'small' }, h('span', { class: 'tag g' }, 'Checklistor'), ' ', inLists.map(([wf, ps]) => h('span', { class: 'chip', title: ps.map((p) => p.label).join(', ') }, `${wf.listName}: ${ps.map((p) => p.short).join(' ')}`))) : null,
+          h('button', { class: 'link', type: 'button', onclick: () => { S.filter.who = k; S.filter.wf = ''; setTab('matrix'); } }, 'Ändra gruppens behörigheter →')]);
       card.addEventListener('toggle', () => { card.open ? S.openGroups.add(g.id) : S.openGroups.delete(g.id); });
       return card;
     });
-  const info = !S.editable ? null
+  const a = S.settings.access ?? {};
+  const status = (kind, name) => {
+    if (!name) return null;
+    const g = ag[kind];
+    return h('li', null, h('strong', null, name), kind === 'edit' ? ' (se och redigera): ' : ' (se): ',
+      g ? `${membersOf(g, S.mdraft).length} ${membersOf(g, S.mdraft).length === 1 ? 'medlem' : 'medlemmar'}` : h('span', { class: 'del' }, 'gruppen finns inte i projektet'));
+  };
+  const accessPanel = S.access?.admin ? h('div', { class: 'scope' },
+    h('div', null, h('strong', null, 'Åtkomst till Mitt område. '), 'Projektadmin och högre har alltid full åtkomst. Andra släpps in om de är med i någon av de här grupperna:'),
+    h('ul', { class: 'small' }, status('edit', a.editGroup), status('view', a.viewGroup)),
+    !ag.view || !ag.edit ? h('div', { class: 'small muted' }, 'En grupp som saknas skapas i StreamBIM:s gruppinställningar för projektet, med exakt det namnet. Ladda sedan om widgeten och lägg till personer här.') : null)
+    : null;
+  const info = !S.canMembers ? null
     : S.memberSource !== 'group-members' ? h('p', { class: 'notice warn' }, 'Gruppmedlemskapen kunde inte läsas via StreamBIM:s group-members, så medlemmar kan bara visas här, inte ändras.')
       : h('p', { class: 'muted small' }, 'Lägg till eller ta bort personer i en grupp. Personen får då gruppens behörigheter i alla arbetsflöden. Ändringarna hamnar i utkastet och sparas först när du granskat dem. Nya medlemmar läggs till som vanliga medlemmar, inte gruppadmin.');
   paint($('tab-groups'),
+    accessPanel,
     h('div', { class: 'toolbar' }, h('input', { type: 'search', placeholder: 'Sök grupp eller person…', value: S.filter.qGroups, dataset: { focus: 'q-groups' }, oninput: (e) => { S.filter.qGroups = e.target.value; renderGroups(); } })),
     info,
     cards.length ? cards : h('p', { class: 'muted' }, 'Inga grupper.'));
@@ -828,11 +886,11 @@ function renderLog() {
 function exportButtons() {
   return h('span', { class: 'btngroup' },
     h('button', { type: 'button', onclick: exportXlsx }, 'Exportera Excel'),
-    h('button', { type: 'button', onclick: () => download(`${fileBase()}_matris.csv`, toCsv(flatMatrix(flows(), principals(flows(), S.groups, S.users))), 'text/csv;charset=utf-8') }, 'CSV'));
+    h('button', { type: 'button', onclick: () => download(`${fileBase()}_matris.csv`, toCsv(flatMatrix(flows(), principals(flows(), permGroups(), S.users))), 'text/csv;charset=utf-8') }, 'CSV'));
 }
 
 function exportXlsx() {
-  const rows = principals(flows(), S.groups, S.users);
+  const rows = principals(flows(), permGroups(), S.users);
   const statusNames = S.statuses.map((s) => s.name);
   const flowRows = [['Arbetsflöde', 'Beskrivning', 'Förvald ansvarig', 'Ärenden', ...statusNames, 'Grupper med behörighet', 'Kan redigera flödet'],
     ...flows().map((wf) => {

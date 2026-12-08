@@ -94,3 +94,27 @@ assert.equal(permLabel({ kind: 'checklist' }, 'assignee'), 'Kan fylla i checklis
 assert.equal(permLabel({ kind: 'checklist' }, 'edit'), 'Checklistans redaktörer');
 assert.equal(permLabel({ kind: 'workflow' }, 'general'), 'Allmän åtkomst');
 console.log('model: ok');
+
+// Åtkomst till widgeten
+{
+  const { accessFor, isAccessGroup } = await import('../js/model.js');
+  const cfg = { viewGroup: 'Mitt område – se', editGroup: 'Mitt område – redigera' };
+  const groups = [
+    { id: '8', name: 'mitt område - se', memberIds: ['Läsa@example.com'] },
+    { id: '9', name: 'Mitt  område – Redigera', memberIds: ['red@example.com'] },
+    { id: '1', name: '@Project', memberIds: ['ingen@example.com', 'lasa@example.com'] },
+  ];
+  const a = (level, email) => accessFor({ level, email, groups }, cfg, 20);
+  assert.deepEqual([a(20, 'x@example.com').view, a(20, 'x@example.com').edit, a(20, 'x@example.com').via], [true, true, 'role'], 'projektadmin alltid');
+  assert.deepEqual([a(30, 'x@example.com').admin], [true]);
+  assert.deepEqual([a(10, 'red@example.com').view, a(10, 'red@example.com').edit, a(10, 'red@example.com').admin], [true, true, false], 'redigera-gruppen');
+  assert.deepEqual([a(10, 'läsa@example.com').view, a(10, 'läsa@example.com').edit], [true, false], 'se-gruppen, e-post utan hänsyn till versaler');
+  assert.deepEqual([a(10, 'ingen@example.com').view, a(10, 'ingen@example.com').via], [false, null], 'andra grupper ger ingen åtkomst');
+  assert.equal(a(null, 'ingen@example.com').view, false, 'okänd roll utan grupp: ingen åtkomst');
+  assert.equal(accessFor({ level: 10, email: 'red@example.com', groups: [] }, cfg).view, false, 'grupperna saknas: bara projektadmin');
+  assert.equal(accessFor({ level: 15, email: 'red@example.com', groups }, {}).view, false, 'ingen konfiguration: bara projektadmin');
+  const ag = a(20, 'x').groups;
+  assert.equal(ag.view.id, '8'); assert.equal(ag.edit.id, '9');
+  assert.ok(isAccessGroup(groups[0], ag) && !isAccessGroup(groups[2], ag));
+}
+console.log('model: åtkomst ok');

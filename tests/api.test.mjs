@@ -108,7 +108,7 @@ const avv = workflows.find((w) => w.name === 'Avvikelser');
 assert.deepEqual(avv.permissions.edit, ['u:bim@example.com']);
 const { groups, users, memberSource } = await api.loadGroups();
 assert.equal(memberSource, 'group-members');
-assert.equal(groups.length, 7);
+assert.equal(groups.length, 9);
 assert.equal(groups.find((g) => g.name === '@Project').memberIds.length, 10);
 assert.equal(users.get('el1@example.com').name, 'Filip Elektriker');
 assert.equal(users.size, 10, 'alla användare i projektet, även de som bara är med i @Project');

@@ -8,7 +8,8 @@ Adminverktyg för projektets arbetsflöden i StreamBIM:
 - **Checklistor:** för varje checklista vilka grupper som **Kan se checklistans status** och **Kan fylla i checklistan**, och vilka personer som är **checklistans redaktörer**, som under Redigera checklista i StreamBIM. Ändras här på samma sätt.
 - **Sök genom att skriva:** filtren (grupp/person, arbetsflöde) och fälten för att lägga till grupper och personer är sökbara: skriv en del av namnet och välj i listan eller tryck Enter. Varje flik har ett eget sökfält, och fältet behåller markören medan man skriver.
 - **Grupper:** medlemmar, deras roll i projektet och gruppens behörigheter. Projektadmin kan **lägga till och ta bort personer** i grupper.
-- **Redigering:** projektadmin och högre kan ändra behörigheter och gruppmedlemmar. Ändringarna samlas i ett utkast och visas före/efter. De skrivs till StreamBIM först efter en bekräftelse. Andra roller ser en skrivskyddad vy.
+- **Åtkomst:** bara projektadmin och högre kan öppna widgeten, om inte en projektadmin släppt in fler via två StreamBIM-grupper (se nedan). Andra ser bara ett meddelande om att de saknar åtkomst.
+- **Redigering:** projektadmin och högre kan ändra behörigheter och gruppmedlemmar. Medlemmar i gruppen "Mitt område – redigera" kan ändra behörigheter men inte gruppmedlemmar. Ändringarna samlas i ett utkast och visas före/efter. De skrivs till StreamBIM först efter en bekräftelse.
 - **Logg och export:** loggen visar ändringar av arbetsflödena, både de som sparats i widgeten (vem, när, vad, resultat) och de som gjorts **direkt i StreamBIM** (upptäckta genom jämförelse, se nedan). Gruppmedlemskap som ändrats i widgeten loggas också. Loggen filtreras med ett sökfält (alla ord måste finnas i raden), knappar för källa (Ändrat i StreamBIM, Sparat i widgeten, Gruppmedlemmar, med antal) och tid (Idag, 7 dagar, 30 dagar). Klick på ett arbetsflöde, en behörighet eller ett namn i tabellen söker på det. Allt kan exporteras till Excel (behörigheter, arbetsflöden, medlemmar, logg) eller CSV.
 
 Widgeten är statisk (HTML och JavaScript, inget byggsteg, inga beroenden) och körs på GitHub Pages.
@@ -85,6 +86,20 @@ StreamBIM har ingen historik för arbetsflöden som widgeten kan läsa. Widgeten
 
 Loggen och ögonblicksbilden finns i den webbläsare där widgeten öppnas. Bevakningen startar första gången widgeten öppnas i en webbläsare. Om webbläsaren blockerar lagring för inbäddade sidor (vanligt när tredjepartscookies är blockerade) visar fliken Logg en varning: då finns jämförelsebilden bara kvar tills sidan laddas om. Tillåt cookies och webbplatsdata för `darvid9916.github.io` för att det ska fungera mellan besöken.
 
+## Vem får öppna widgeten
+
+| Vem | Åtkomst |
+|---|---|
+| Projektadmin, kundadmin, ägare (`editMinLevel` = 20) | Alltid full åtkomst |
+| Medlem i gruppen **Mitt område – redigera** | Se allt och ändra behörigheter i arbetsflöden och checklistor. Inte gruppmedlemmar |
+| Medlem i gruppen **Mitt område – se** | Se allt, skrivskyddat |
+| Alla andra | Bara ett meddelande om att de saknar åtkomst. Widgeten läser då inte grupper, arbetsflöden eller ärenden |
+
+- Grupperna skapas av en projektadmin i StreamBIM:s gruppinställningar för projektet, med exakt de namnen (versaler och bindestreck spelar ingen roll). Namnen står under `access` i `config/settings.json`. Saknas grupperna har bara projektadmin åtkomst.
+- Medlemmar läggs till och tas bort i fliken **Grupper** (bara projektadmin), där åtkomstgrupperna står först. De visas inte bland grupperna som kan få behörigheter, och de ger ingen behörighet i StreamBIM.
+- StreamBIM avgör ändå vad ett konto får spara. Om en medlem i "redigera" saknar rätten i StreamBIM visas sparningen som misslyckad. Det är inte provat i StreamBIM ännu.
+- Spärren sitter i widgeten och är ingen säkerhetsgräns: koden är publik, och den som kan anropa StreamBIM:s API själv kan läsa det kontot har rätt till. Widgeten ger aldrig någon mer behörighet än StreamBIM gör. Att dölja widgeten helt i StreamBIM:s meny för vissa roller är en fråga för StreamBIM:s support.
+
 ## Säkerhetsspärrar för skrivning
 
 Widgeten skriver till StreamBIM bara när **alla** följande villkor är uppfyllda:
@@ -134,7 +149,7 @@ Loggrad      { tid, källa (Widget/StreamBIM), av, projekt, arbetsflöde/grupp, 
 
 ## Prova och testa
 
-Demoläge: `index.html?mock=1`, eller `?mock=1&roll=anvandare` för den skrivskyddade vyn. Under Logg finns en demoknapp som ändrar något i låtsas-StreamBIM, så att man kan se hur en ändring gjord direkt i StreamBIM loggas. Demoläget startar också automatiskt när sidan inte är inbäddad i StreamBIM. Det använder samma API-lager som live, mot en låtsas-server med påhittade personer (`example.com`).
+Demoläge: `index.html?mock=1` (projektadmin). Övriga åtkomstnivåer: `?mock=1&roll=redigerare` (med i "redigera"), `?mock=1&roll=anvandare` (med i "se", skrivskyddat) och `?mock=1&roll=ingen` (ingen åtkomst). Under Logg finns en demoknapp som ändrar något i låtsas-StreamBIM, så att man kan se hur en ändring gjord direkt i StreamBIM loggas. Demoläget startar också automatiskt när sidan inte är inbäddad i StreamBIM. Det använder samma API-lager som live, mot en låtsas-server med påhittade personer (`example.com`).
 
 ```
 python -m http.server 8000      → http://localhost:8000/?mock=1

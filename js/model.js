@@ -45,6 +45,26 @@ export const LEVELS = { 0: 'Inaktiv', 5: 'Gäst', 10: 'Användare', 15: 'Workflo
 export const levelName = (n) => (n == null ? 'okänd' : LEVELS[n] ?? `nivå ${n}`);
 export const canEdit = (level, minLevel = 20) => typeof level === 'number' && level >= minLevel;
 
+// Åtkomst till widgeten. Projektadmin och högre (minLevel) har alltid full åtkomst. Övriga släpps in via två
+// valfria StreamBIM-grupper (settings.access): medlem i editGroup får redigera, medlem i viewGroup får se.
+// Gruppernas namn jämförs utan hänsyn till versaler, mellanslag och olika sorters bindestreck.
+export const normName = (s) => String(s ?? '').toLowerCase().replace(/[\u2010-\u2015\u2212]/g, '-').replace(/\s+/g, ' ').trim();
+export function accessGroups(groups = [], cfg = {}) {
+  const find = (name) => (name ? groups.find((g) => normName(g.name) === normName(name)) ?? null : null);
+  return { view: find(cfg?.viewGroup), edit: find(cfg?.editGroup) };
+}
+export const isAccessGroup = (g, ag) => !!g && !!ag && (g.id === ag.view?.id || g.id === ag.edit?.id);
+/** → { view, edit, admin, via: 'role' | 'edit' | 'view' | null, groups: { view, edit } } */
+export function accessFor({ level, email, groups = [] }, cfg = {}, minLevel = 20) {
+  const ag = accessGroups(groups, cfg);
+  const me = String(email ?? '').toLowerCase();
+  const inGroup = (g) => !!g && !!me && (g.memberIds ?? []).some((id) => String(id).toLowerCase() === me);
+  if (canEdit(level, minLevel)) return { view: true, edit: true, admin: true, via: 'role', groups: ag };
+  if (inGroup(ag.edit)) return { view: true, edit: true, admin: false, via: 'edit', groups: ag };
+  if (inGroup(ag.view)) return { view: true, edit: false, admin: false, via: 'view', groups: ag };
+  return { view: false, edit: false, admin: false, via: null, groups: ag };
+}
+
 export const pkey = (kind, id) => `${kind}:${id}`;
 export const parsePkey = (k) => ({ kind: k.slice(0, 1), id: k.slice(2) });
 

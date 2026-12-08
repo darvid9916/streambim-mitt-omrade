@@ -13,12 +13,14 @@ const BASE = `/project-${PROJECT}/api/v1/v2`;
 const GROUPS = [
   ['1', '@Project'], ['2', '@Sweco BIM-samordning'], ['3', '@Byggherre'], ['4', '@Platsledning'],
   ['5', '@EL - Elbolaget'], ['6', '@VE - Ventab'], ['7', '@Besiktning'],
+  // Åtkomst till widgeten (settings.access): ger ingen behörighet i StreamBIM.
+  ['8', 'Mitt område – se'], ['9', 'Mitt område – redigera'],
 ];
 const PEOPLE = [
   ['admin@example.com', 'Alva Admin', 20, ['1', '2']],
-  ['bim@example.com', 'Bo Samordnare', 15, ['1', '2']],
+  ['bim@example.com', 'Bo Samordnare', 15, ['1', '2', '9']],
   ['bestallare@example.com', 'Cecilia Byggherre', 10, ['1', '3']],
-  ['platschef@example.com', 'David Platschef', 10, ['1', '4']],
+  ['platschef@example.com', 'David Platschef', 10, ['1', '4', '8']],
   ['arbetsledare@example.com', 'Eva Arbetsledare', 10, ['1', '4']],
   ['el1@example.com', 'Filip Elektriker', 10, ['1', '5']],
   ['el2@example.com', 'Greta Elektriker', 10, ['1', '5']],
@@ -96,9 +98,13 @@ function buildDb() {
   return { workflows, topics, memberships, nextMemberId: mid };
 }
 
+// Demo-roller: admin = projektadmin, user = vanlig användare i gruppen "se", editor = Workflows admin i gruppen
+// "redigera", none = vanlig användare utan åtkomstgrupp.
+const ROLE_USER = { admin: 'admin@example.com', user: 'platschef@example.com', editor: 'bim@example.com', none: 'konsult@example.com' };
+
 export function mockTransport({ role = 'admin', latency = 120, injectSelf = false } = {}) {
   const db = buildDb();
-  const me = role === 'admin' ? 'admin@example.com' : 'platschef@example.com';
+  const me = ROLE_USER[role] ?? ROLE_USER.admin;
   const wait = () => new Promise((r) => setTimeout(r, latency * (0.5 + Math.random())));
   const page = (list, q) => {
     const skip = Number(q.get('page[skip]') ?? 0), limit = Number(q.get('page[limit]') ?? 100);

@@ -1,15 +1,25 @@
 {
   "_info": "Inställningar för Arbetsflöde-admin. Behörighetsfälten är verifierade i Test 1, Sweco (Diagnostik 2026-12-01). Skrivning är påslagen 2026-12-03 med användarens godkännande, för att prova PATCH och group-members i Test 1. Widgeten skriver bara i projekten under allowedProjectIds, och bara efter bekräftelse.",
   "name": "Arbetsflöde-admin",
-  "version": "2026.12.07.3",
+  "version": "2026.12.08.1",
   "editMinLevel": 20,
+  "_access": "Vem som får öppna widgeten. Projektadmin och högre (editMinLevel) har alltid full åtkomst. Övriga släpps in om de är med i en av de här StreamBIM-grupperna i projektet: viewGroup = se (skrivskyddat), editGroup = redigera behörigheter i arbetsflöden och checklistor. Namnen jämförs utan hänsyn till versaler och bindestreck. Saknas grupperna har bara projektadmin åtkomst. Grupperna ger ingen behörighet i StreamBIM, och StreamBIM avgör ändå vad ett konto får spara.",
+  "access": {
+    "viewGroup": "Mitt område – se",
+    "editGroup": "Mitt område – redigera"
+  },
   "write": {
     "enabled": true,
-    "allowedProjectIds": ["5364"],
+    "allowedProjectIds": [
+      "5364"
+    ],
     "method": "PATCH",
     "contentType": "application/vnd.api+json"
   },
-  "testProject": { "id": "5364", "name": "Test 1, Sweco" },
+  "testProject": {
+    "id": "5364",
+    "name": "Test 1, Sweco"
+  },
   "logMax": 2000,
   "_watchSeconds": "Hur ofta widgeten letar efter ändringar som andra gjort i StreamBIM medan den är öppen. 0 = bara vid start och på knapptryck.",
   "watchSeconds": 60

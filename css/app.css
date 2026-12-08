@@ -143,3 +143,7 @@ input.picker.add { width: 220px; margin-top: 4px; }
 .seg button.on { background: var(--accent); color: var(--accent-fg); }
 details.about { margin-top: 10px; }
 details.about summary { cursor: pointer; color: var(--muted); }
+
+/* Åtkomstgrupper */
+.chip.access { background: var(--accent); color: var(--accent-fg); margin-left: 6px; }
+.scope ul { margin: 2px 0 2px 18px; padding: 0; }
