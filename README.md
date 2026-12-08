@@ -7,7 +7,7 @@ Adminverktyg för projektets arbetsflöden i StreamBIM:
 - **Redigera flöde:** vilka personer som får redigera varje arbetsflöde (mall och behörigheter). **Den rätten ges bara till enskilda personer**, aldrig till grupper.
 - **Checklistor:** för varje checklista vilka grupper som **Kan se checklistans status** och **Kan fylla i checklistan**, och vilka personer som är **checklistans redaktörer**, som under Redigera checklista i StreamBIM. Ändras här på samma sätt.
 - **Sök genom att skriva:** filtren (grupp/person, arbetsflöde) och fälten för att lägga till grupper och personer är sökbara: skriv en del av namnet och välj i listan eller tryck Enter. Varje flik har ett eget sökfält, och fältet behåller markören medan man skriver.
-- **Grupper:** medlemmar, deras roll i projektet och gruppens behörigheter. Projektadmin kan **lägga till och ta bort personer** i grupper.
+- **Grupper:** medlemmar, deras roll i projektet och gruppens behörigheter. Projektadmin kan **skapa grupper** och **lägga till och ta bort personer** i grupper.
 - **Åtkomst:** bara projektadmin och högre kan öppna widgeten, om inte en projektadmin släppt in fler via två StreamBIM-grupper (se nedan). Andra ser bara ett meddelande om att de saknar åtkomst.
 - **Redigering:** projektadmin och högre kan ändra behörigheter och gruppmedlemmar. Medlemmar i gruppen "Mitt område – redigera" kan ändra behörigheter men inte gruppmedlemmar. Ändringarna samlas i ett utkast och visas före/efter. De skrivs till StreamBIM först efter en bekräftelse.
 - **Logg och export:** loggen visar ändringar av arbetsflödena, både de som sparats i widgeten (vem, när, vad, resultat) och de som gjorts **direkt i StreamBIM** (upptäckta genom jämförelse, se nedan). Gruppmedlemskap som ändrats i widgeten loggas också. Loggen filtreras med ett sökfält (alla ord måste finnas i raden), knappar för källa (Ändrat i StreamBIM, Sparat i widgeten, Gruppmedlemmar, med antal) och tid (Idag, 7 dagar, 30 dagar). Klick på ett arbetsflöde, en behörighet eller ett namn i tabellen söker på det. Allt kan exporteras till Excel (behörigheter, arbetsflöden, medlemmar, logg) eller CSV.
@@ -27,6 +27,7 @@ Verifierat i Test 1, Sweco, 2026-12-01 (bara läsning, med en diagnostikflik som
 | Grupper | ✅ `GET /groups` | Verifierat (11 i Test 1). Varje grupp har relationen `group-members`, och attributen `is-read-only` och `is-imported` |
 | Användare i en grupp | ✅ `GET /users?filter[groups]=["id"]` | Anropet fungerar; används nu bara som reserv |
 | Alla användare och gruppmedlemskap | ❓ `GET /users`, `GET /group-members` | Så läser StreamBIM:s egen app (`store.findAll`). Ett medlemskap = `{ group, user, is-admin }`. **Inte provat i Test 1 ännu** |
+| **Skapa grupp** | ❓ `POST /groups` med `name`, `description`, `organization` | Samma fält som StreamBIM:s formulär "Skapa ny grupp". Svaret läses inte (201): widgeten läser om grupplistan och letar upp den nya gruppen. Den som skapar läggs till som gruppadmin om StreamBIM inte redan gjort det. **Inte provat** |
 | **Lägga till / ta bort person i grupp** | ❓ `POST /group-members`, `DELETE /group-members/{id}` | Som StreamBIM:s app (`rendrao/components/edit-group`). Svaren är 201/204, som `makeApiRequest` inte släpper igenom, så widgeten läser alltid tillbaka och kontrollerar. **Inte provat** |
 | Min roll i projektet | ✅ `GET /project-members/{projekt}-{e-post}` → `privilege-level` | Verifierat (20 = projektadmin) |
 | Ärendestatusar | ✅ `GET /topic-statuses` | Verifierat: 4 statusar med engelska namn (t.ex. `open`), visas på svenska |
@@ -65,7 +66,9 @@ StreamBIM lägger alltid till den inloggade sist i listan över redigerare (och 
 
 ## Gruppmedlemmar
 
-Under fliken Grupper kan projektadmin lägga till och ta bort personer. Ändringarna hamnar i samma utkast som behörigheterna och sparas efter granskning. Regler, som i StreamBIM:s egen app:
+Under fliken Grupper kan projektadmin skapa grupper (**+ Ny grupp**) och lägga till och ta bort personer. En ny grupp skapas direkt i StreamBIM, utan utkastet, eftersom en tom grupp utan behörigheter inte ändrar något för någon. Den som skapar gruppen blir gruppadmin, som i StreamBIM, och gruppen loggas. Namn som redan finns stoppas (jämförs utan hänsyn till versaler, @, mellanslag, understreck och bindestreck).
+
+Personer läggs till och tas bort via samma utkast som behörigheterna och sparas efter granskning. Regler, som i StreamBIM:s egen app:
 
 - skrivskyddade och importerade grupper (`is-read-only`, `is-imported`) kan inte ändras här;
 - en grupp måste ha minst en gruppadmin kvar;
@@ -95,7 +98,7 @@ Loggen och ögonblicksbilden finns i den webbläsare där widgeten öppnas. Beva
 | Medlem i gruppen **Mitt område – se** | Se allt, skrivskyddat |
 | Alla andra | Bara ett meddelande om att de saknar åtkomst. Widgeten läser då inte grupper, arbetsflöden eller ärenden |
 
-- Grupperna skapas av en projektadmin i StreamBIM:s gruppinställningar för projektet, med exakt de namnen (versaler och bindestreck spelar ingen roll). Namnen står under `access` i `config/settings.json`. Saknas grupperna har bara projektadmin åtkomst.
+- Grupperna skapas av en projektadmin, antingen med knapparna **Skapa …** i fliken Grupper eller i StreamBIM:s gruppinställningar. Namnen jämförs utan hänsyn till versaler, inledande @, mellanslag, understreck och bindestreck, så `@Mitt_område_se` räknas också. Namnen står under `access` i `config/settings.json`. Saknas grupperna har bara projektadmin åtkomst.
 - Medlemmar läggs till och tas bort i fliken **Grupper** (bara projektadmin), där åtkomstgrupperna står först. De visas inte bland grupperna som kan få behörigheter, och de ger ingen behörighet i StreamBIM.
 - StreamBIM avgör ändå vad ett konto får spara. Om en medlem i "redigera" saknar rätten i StreamBIM visas sparningen som misslyckad. Det är inte provat i StreamBIM ännu.
 - Spärren sitter i widgeten och är ingen säkerhetsgräns: koden är publik, och den som kan anropa StreamBIM:s API själv kan läsa det kontot har rätt till. Widgeten ger aldrig någon mer behörighet än StreamBIM gör. Att dölja widgeten helt i StreamBIM:s meny för vissa roller är en fråga för StreamBIM:s support.
@@ -110,7 +113,7 @@ Widgeten skriver till StreamBIM bara när **alla** följande villkor är uppfyll
 4. Användaren är projektadmin eller högre (`editMinLevel`: 20).
 5. Användaren har granskat före/efter och kryssat i bekräftelsen.
 
-Samma spärrar gäller gruppmedlemmar (utom villkor 3). Efter varje sparning läses arbetsflödet eller gruppen tillbaka och jämförs med utkastet. Om StreamBIM visar något annat loggas det, och ändringen räknas inte som sparad. `makeApiRequest` släpper bara igenom HTTP 200, så ett fel från själva anropet tolkas inte som misslyckat förrän omläsningen visat det.
+Samma spärrar gäller gruppmedlemmar och nya grupper (utom villkor 3 och 5: en ny grupp skapas med en egen knapp). Efter varje sparning läses arbetsflödet eller gruppen tillbaka och jämförs med utkastet. Om StreamBIM visar något annat loggas det, och ändringen räknas inte som sparad. `makeApiRequest` släpper bara igenom HTTP 200, så ett fel från själva anropet tolkas inte som misslyckat förrän omläsningen visat det.
 
 ## Filstruktur
 
@@ -149,7 +152,7 @@ Loggrad      { tid, källa (Widget/StreamBIM), av, projekt, arbetsflöde/grupp, 
 
 ## Prova och testa
 
-Demoläge: `index.html?mock=1` (projektadmin). Övriga åtkomstnivåer: `?mock=1&roll=redigerare` (med i "redigera"), `?mock=1&roll=anvandare` (med i "se", skrivskyddat) och `?mock=1&roll=ingen` (ingen åtkomst). Under Logg finns en demoknapp som ändrar något i låtsas-StreamBIM, så att man kan se hur en ändring gjord direkt i StreamBIM loggas. Demoläget startar också automatiskt när sidan inte är inbäddad i StreamBIM. Det använder samma API-lager som live, mot en låtsas-server med påhittade personer (`example.com`).
+Demoläge: `index.html?mock=1` (projektadmin). Övriga åtkomstnivåer: `?mock=1&roll=redigerare` (med i "redigera"), `?mock=1&roll=anvandare` (med i "se", skrivskyddat) och `?mock=1&roll=ingen` (ingen åtkomst). `&atkomst=saknas` startar demon utan åtkomstgrupperna, så att de kan skapas där. Under Logg finns en demoknapp som ändrar något i låtsas-StreamBIM, så att man kan se hur en ändring gjord direkt i StreamBIM loggas. Demoläget startar också automatiskt när sidan inte är inbäddad i StreamBIM. Det använder samma API-lager som live, mot en låtsas-server med påhittade personer (`example.com`).
 
 ```
 python -m http.server 8000      → http://localhost:8000/?mock=1

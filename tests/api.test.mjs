@@ -130,6 +130,24 @@ assert.ok(!el.memberIds.includes('konsult@example.com'));
 await assert.rejects(api.setMember(el, 'el1@example.com', false), /sista gruppadminen/);
 await assert.rejects(api.setMember(groups.find((g) => g.name === '@Project'), 'konsult@example.com', false), /skrivskyddad/);
 assert.equal((await api.setMember(el, 'el2@example.com', true)).note, 'redan medlem');
+
+// Ny grupp: skapas, hittas genom omläsning (StreamBIM svarar 201) och den som skapar blir gruppadmin
+{
+  const noAccess = createApi(mockTransport({ latency: 0, accessGroups: false }), apiCfg, settings);
+  await noAccess.init();
+  const before = (await noAccess.loadGroups()).groups;
+  assert.equal(before.length, 7, 'utan åtkomstgrupper');
+  const { group, note } = await noAccess.createGroup({ name: 'Mitt område – se', description: 'test' });
+  assert.equal(group.name, '@Mitt område – se', 'mocken sätter @ först');
+  assert.deepEqual(group.adminIds, ['admin@example.com']);
+  assert.equal(note, 'kontrollerad genom omläsning');
+  assert.equal((await noAccess.loadGroups()).groups.length, 8);
+  await assert.rejects(noAccess.createGroup({ name: 'mitt_område - se' }), /finns redan/);
+  await assert.rejects(noAccess.createGroup({ name: '  ' }), /Ange ett namn/);
+  const { accessFor } = await import('../js/model.js');
+  const acc = accessFor({ level: 10, email: 'admin@example.com', groups: (await noAccess.loadGroups()).groups }, settings.access);
+  assert.equal(acc.via, 'view', 'den nya gruppen räknas som åtkomstgrupp');
+}
 const statuses = await api.loadStatuses();
 const t = await api.countTopics(avv.id, new Map(statuses.map((s) => [s.id, s.name])));
 assert.equal(t.total, 137);
@@ -182,6 +200,7 @@ assert.match(liveApi.canWrite().reason, /inte påslaget/, 'avstängd som standar
 assert.match(liveApi.canWrite('members').reason, /inte påslaget/, 'gruppmedlemmar: avstängd som standard');
 const { groups: liveGroups } = await liveApi.loadGroups();
 await assert.rejects(liveApi.setMember(liveGroups.find((g) => g.id === '5'), 'konsult@example.com', true), /inte påslaget/);
+await assert.rejects(liveApi.createGroup({ name: 'Ny' }), /inte påslaget/, 'nya grupper: samma spärr');
 const on = { ...settings, write: { ...settings.write, enabled: true } };
 const otherProject = createApi({ ...live, projectId: async () => '9999' }, apiCfg, on);
 await otherProject.init().catch(() => {}); // mock har bara 5364: init misslyckas, men spärren ska ändå gälla

@@ -47,8 +47,9 @@ export const canEdit = (level, minLevel = 20) => typeof level === 'number' && le
 
 // Åtkomst till widgeten. Projektadmin och högre (minLevel) har alltid full åtkomst. Övriga släpps in via två
 // valfria StreamBIM-grupper (settings.access): medlem i editGroup får redigera, medlem i viewGroup får se.
-// Gruppernas namn jämförs utan hänsyn till versaler, mellanslag och olika sorters bindestreck.
-export const normName = (s) => String(s ?? '').toLowerCase().replace(/[\u2010-\u2015\u2212]/g, '-').replace(/\s+/g, ' ').trim();
+// Gruppnamn jämförs utan hänsyn till versaler, inledande @, mellanslag, understreck och olika sorters bindestreck
+// (StreamBIM visar gruppnamn som @Namn, och understreck i stället för mellanslag är vanligt).
+export const normName = (s) => String(s ?? '').toLowerCase().replace(/^\s*@+/, '').replace(/[‐-―−]/g, '-').replace(/[\s_]+/g, '');
 export function accessGroups(groups = [], cfg = {}) {
   const find = (name) => (name ? groups.find((g) => normName(g.name) === normName(name)) ?? null : null);
   return { view: find(cfg?.viewGroup), edit: find(cfg?.editGroup) };

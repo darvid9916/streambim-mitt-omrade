@@ -12,6 +12,7 @@
     "users": "{base}/users?page[limit]={limit}&page[skip]={skip}",
     "groupMembers": "{base}/group-members?page[limit]={limit}&page[skip]={skip}",
     "groupMemberCreate": "{base}/group-members",
+    "groupCreate": "{base}/groups",
     "groupMember": "{base}/group-members/{id}",
     "member": "{base}/project-members/{memberId}",
     "topicStatuses": "{base}/topic-statuses?page[limit]=500&page[skip]=0",

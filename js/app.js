@@ -6,7 +6,7 @@
 import {
   PERMS, PERM_KEYS, GROUP_PERMS, GROUP_PERM_KEYS, CHECKLIST_PERMS, permLabel, allowedFor, permOf, levelName, canEdit, pkey, parsePkey, effective, has, isChanged,
   toggle, changes, changeCount, wfAfter, linkedPrincipals, principals, principalName, userRights, flatMatrix, toCsv,
-  membersOf, toggleMember, memberChanges, memberChangeCount, groupLock, adminProblem, snapshotOf, diffSnapshots, accessFor, isAccessGroup,
+  membersOf, toggleMember, memberChanges, memberChangeCount, groupLock, adminProblem, snapshotOf, diffSnapshots, accessFor, isAccessGroup, normName,
 } from './model.js';
 import { createApi, pool } from './api/streambim.js';
 import { liveTransport, errText } from './api/transport.js';
@@ -15,7 +15,7 @@ import { readLog, appendLog, clearLog, readSnapshot, writeSnapshot, storageOk, L
 import { xlsx } from './xlsx.js';
 
 const S = {
-  api: null, transport: null, settings: null, apiCfg: null, mode: 'live', projectId: '', email: '', level: null, editable: false, access: null, canMembers: false,
+  api: null, transport: null, settings: null, apiCfg: null, mode: 'live', projectId: '', email: '', level: null, editable: false, access: null, canMembers: false, newGroup: null, groupMsg: null,
   workflows: [], groups: [], users: new Map(), memberSource: '', statuses: [], mapping: null, topics: new Map(),
   draft: {}, mdraft: {}, tab: 'overview', expanded: false, openGroups: new Set(), check: null,
   filter: { who: '', wf: '', q: '', qOverview: '', qMatrix: '', qEditors: '', qChecklists: '', qGroups: '', onlyWithRights: true, perms: new Set(GROUP_PERM_KEYS), log: { src: 'all', period: 'all', q: '' } },
@@ -132,7 +132,7 @@ async function boot() {
     const embedded = window.parent !== window;
     let transport;
     if (q.has('mock') || !embedded) {
-      transport = mockTransport({ role: { anvandare: 'user', redigerare: 'editor', ingen: 'none' }[q.get('roll')] ?? 'admin' });
+      transport = mockTransport({ role: { anvandare: 'user', redigerare: 'editor', ingen: 'none' }[q.get('roll')] ?? 'admin', accessGroups: q.get('atkomst') !== 'saknas' });
       $('demoBadge').hidden = false;
     } else {
       await Promise.race([window.StreamBIM.connectToParent(window.parent, {}),
@@ -579,19 +579,81 @@ function renderGroups() {
     return h('li', null, h('strong', null, name), kind === 'edit' ? ' (se och redigera): ' : ' (se): ',
       g ? `${membersOf(g, S.mdraft).length} ${membersOf(g, S.mdraft).length === 1 ? 'medlem' : 'medlemmar'}` : h('span', { class: 'del' }, 'gruppen finns inte i projektet'));
   };
+  const create = canCreateGroups();
+  const createAccess = (kind) => openNewGroup(kind === 'edit' ? a.editGroup : a.viewGroup,
+    kind === 'edit' ? 'Ger åtkomst till widgeten Mitt område: se och redigera behörigheter.' : 'Ger åtkomst till widgeten Mitt område: se (skrivskyddat).');
+  const missing = [['edit', a.editGroup], ['view', a.viewGroup]].filter(([k, n]) => n && !ag[k]);
   const accessPanel = S.access?.admin ? h('div', { class: 'scope' },
     h('div', null, h('strong', null, 'Åtkomst till Mitt område. '), 'Projektadmin och högre har alltid full åtkomst. Andra släpps in om de är med i någon av de här grupperna:'),
     h('ul', { class: 'small' }, status('edit', a.editGroup), status('view', a.viewGroup)),
-    !ag.view || !ag.edit ? h('div', { class: 'small muted' }, 'En grupp som saknas skapas i StreamBIM:s gruppinställningar för projektet, med exakt det namnet. Ladda sedan om widgeten och lägg till personer här.') : null)
+    missing.length ? (create.ok
+      ? h('div', { class: 'toolbar' }, missing.map(([k, n]) => h('button', { type: 'button', class: 'small', onclick: () => createAccess(k) }, `Skapa ${n}`)))
+      : h('div', { class: 'small muted' }, 'En grupp som saknas skapas i StreamBIM:s gruppinställningar för projektet, med exakt det namnet. Ladda sedan om widgeten och lägg till personer här.')) : null)
     : null;
   const info = !S.canMembers ? null
     : S.memberSource !== 'group-members' ? h('p', { class: 'notice warn' }, 'Gruppmedlemskapen kunde inte läsas via StreamBIM:s group-members, så medlemmar kan bara visas här, inte ändras.')
       : h('p', { class: 'muted small' }, 'Lägg till eller ta bort personer i en grupp. Personen får då gruppens behörigheter i alla arbetsflöden. Ändringarna hamnar i utkastet och sparas först när du granskat dem. Nya medlemmar läggs till som vanliga medlemmar, inte gruppadmin.');
   paint($('tab-groups'),
     accessPanel,
-    h('div', { class: 'toolbar' }, h('input', { type: 'search', placeholder: 'Sök grupp eller person…', value: S.filter.qGroups, dataset: { focus: 'q-groups' }, oninput: (e) => { S.filter.qGroups = e.target.value; renderGroups(); } })),
+    S.groupMsg ? h('p', { class: `notice ${S.groupMsg.ok ? 'info' : 'warn'}` }, S.groupMsg.text) : null,
+    newGroupForm(),
+    h('div', { class: 'toolbar' }, h('input', { type: 'search', placeholder: 'Sök grupp eller person…', value: S.filter.qGroups, dataset: { focus: 'q-groups' }, oninput: (e) => { S.filter.qGroups = e.target.value; renderGroups(); } }),
+      create.ok && !S.newGroup ? h('button', { type: 'button', onclick: () => openNewGroup('', '') }, '+ Ny grupp') : null),
     info,
     cards.length ? cards : h('p', { class: 'muted' }, 'Inga grupper.'));
+}
+
+// ---------- Nya grupper (bara projektadmin) ----------
+// Skapas direkt i StreamBIM, inte via utkastet: en grupp utan medlemmar och behörigheter ändrar inget för någon.
+function canCreateGroups() {
+  if (!S.access?.admin) return { ok: false, reason: 'Bara projektadmin kan skapa grupper.' };
+  return S.api.canWrite('members');
+}
+function openNewGroup(name, description) {
+  S.newGroup = { name: name ?? '', description: description ?? '', busy: false, err: '' };
+  S.groupMsg = null;
+  renderGroups();
+  document.querySelector('[data-focus="ng-name"]')?.focus();
+}
+function newGroupForm() {
+  const ng = S.newGroup;
+  if (!ng) return null;
+  const dup = ng.name.trim() ? S.groups.find((g) => normName(g.name) === normName(ng.name)) : null;
+  const target = S.mode === 'demo' ? 'demodata i webbläsaren' : `StreamBIM, ${S.projectId === S.settings.testProject?.id ? S.settings.testProject.name : `projekt ${S.projectId}`}`;
+  const field = (label, key, props) => h('label', { class: 'field' }, h('span', { class: 'small' }, label),
+    h('input', { type: 'text', value: ng[key], disabled: ng.busy, dataset: { focus: `ng-${key}` }, oninput: (e) => { ng[key] = e.target.value; ng.err = ''; renderGroups(); }, ...props }));
+  return h('form', { class: 'scope newgroup', onsubmit: (e) => { e.preventDefault(); createGroupNow(); } },
+    h('div', null, h('strong', null, 'Ny grupp')),
+    field('Gruppnamn', 'name', { maxlength: 100, autocomplete: 'off' }),
+    field('Beskrivning (valfri)', 'description', { maxlength: 300, autocomplete: 'off' }),
+    dup ? h('p', { class: 'error small' }, `Det finns redan en grupp med det namnet: ${dup.name}.`) : null,
+    ng.err ? h('p', { class: 'error small' }, ng.err) : null,
+    h('p', { class: 'muted small' }, `Gruppen skapas direkt i ${target}, utan granskningssteget. Du blir medlem och gruppadmin, som när man skapar en grupp i StreamBIM. `,
+      'Fler medlemmar och behörigheter lägger du till efteråt. StreamBIM kan visa namnet med @ först.'),
+    h('div', { class: 'toolbar' },
+      h('button', { type: 'submit', class: 'primary', disabled: ng.busy || !ng.name.trim() || !!dup }, ng.busy ? 'Skapar…' : 'Skapa gruppen'),
+      h('button', { type: 'button', class: 'ghost', disabled: ng.busy, onclick: () => { S.newGroup = null; renderGroups(); } }, 'Avbryt')));
+}
+async function createGroupNow() {
+  const ng = S.newGroup;
+  if (!ng || ng.busy || !ng.name.trim()) return;
+  ng.busy = true; ng.err = ''; renderGroups();
+  const entry = { at: now(), source: 'Widget', by: S.email, projectId: S.projectId, kind: 'group', permLabel: 'Grupp', principalName: '', action: 'Skapade gruppen' };
+  try {
+    const { group, note } = await S.api.createGroup({ name: ng.name, description: ng.description });
+    S.groups = [...S.groups.filter((g) => g.id !== group.id), group].sort(byName);
+    S.access = accessFor({ level: S.level, email: S.email, groups: S.groups }, S.settings.access, S.settings.editMinLevel);
+    S.openGroups.add(group.id);
+    S.newGroup = null;
+    const result = `${S.mode === 'demo' ? 'skapad (demo)' : 'skapad'}${note && S.mode !== 'demo' ? ` (${note})` : ''}`;
+    S.groupMsg = { ok: true, text: `Gruppen ${group.name} är ${result}. Lägg till personer i den nedan${isAccessGroup(group, S.access.groups) ? '' : ' och ge den behörigheter under Gruppbehörigheter'}.` };
+    appendLog(S.projectId, S.mode, [{ ...entry, workflowName: group.name, result }], S.settings.logMax);
+    renderAll();
+  } catch (e) {
+    ng.busy = false; ng.err = `Gruppen skapades inte: ${errText(e)}`;
+    appendLog(S.projectId, S.mode, [{ ...entry, workflowName: ng.name.trim(), result: `misslyckad: ${errText(e)}` }], S.settings.logMax);
+    renderGroups();
+  }
 }
 
 // ---------- E. Utkast, granskning och sparande ----------

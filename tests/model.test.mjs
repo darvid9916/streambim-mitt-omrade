@@ -116,5 +116,9 @@ console.log('model: ok');
   const ag = a(20, 'x').groups;
   assert.equal(ag.view.id, '8'); assert.equal(ag.edit.id, '9');
   assert.ok(isAccessGroup(groups[0], ag) && !isAccessGroup(groups[2], ag));
+  // StreamBIM visar gruppnamn med @ först, och understreck i stället för mellanslag är vanligt
+  const { normName } = await import('../js/model.js');
+  for (const n of ['@Mitt område – se', '@Mitt_område_-_se', 'mitt område-se', '@Mittområde—se']) assert.equal(normName(n), normName(cfg.viewGroup), n);
+  assert.notEqual(normName('@Mitt område – redigera'), normName(cfg.viewGroup));
 }
 console.log('model: åtkomst ok');

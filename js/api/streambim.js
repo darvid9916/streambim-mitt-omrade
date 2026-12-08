@@ -13,9 +13,10 @@
 //   canWrite(what)               → { ok, reason }   what = 'workflows' | 'members'
 //   save(wfId, after)            → { workflow, verified, mismatch, callError }
 //   setMember(group, userId, on) → { verified, note }  lägger till/tar bort en person i en grupp
+//   createGroup({ name, description }) → { group, note }  skapar en grupp, den inloggade blir gruppadmin
 
 import * as J from '../jsonapi.js';
-import { PERM_KEYS, groupLock, parsePkey } from '../model.js';
+import { PERM_KEYS, groupLock, parsePkey, normName } from '../model.js';
 import { errText } from './transport.js';
 
 export async function pool(items, n, fn) {
@@ -294,5 +295,42 @@ export function createApi(transport, apiCfg, settings) {
     return { verified, note: verified ? (callError ? 'kontrollerad genom omläsning' : '') : (callError ?? 'StreamBIM visar ingen ändring') };
   }
 
-  return { init, myLevel, loadWorkflows, peekWorkflows, loadNames, loadGroups, loadMemberships, loadStatuses, countTopics, canWrite, save, setMember, get mode() { return transport.mode; } };
+  /**
+   * Skapar en grupp i projektet (kräver projektadmin i StreamBIM). Som i StreamBIM:s eget formulär blir den som skapar
+   * gruppen gruppadmin. POST svarar 201, som makeApiRequest inte släpper igenom, så resultatet avgörs genom omläsning.
+   * → { group, note }  group = den nya gruppen som StreamBIM visar den (namnet kan skilja sig från det som skickades).
+   */
+  async function createGroup({ name, description = '' }) {
+    const allowed = canWrite('members');
+    if (!allowed.ok) throw new Error(allowed.reason);
+    const clean = String(name ?? '').trim();
+    if (!clean) throw new Error('Ange ett namn på gruppen.');
+    const read = async () => J.rows(await get(url('groups'))).map(J.mapGroup);
+    const before = await read();
+    const dup = before.find((g) => normName(g.name) === normName(clean));
+    if (dup) throw new Error(`Det finns redan en grupp med det namnet: ${dup.name}.`);
+    let callError = null;
+    try { await transport.request({ url: url('groupCreate'), method: 'POST', body: J.groupBody({ name: clean, description }), contentType: settings.write?.contentType }); } catch (e) { callError = errText(e); }
+    const known = new Set(before.map((g) => g.id));
+    const fresh = (await read()).filter((g) => !known.has(g.id));
+    const group = fresh.find((g) => normName(g.name) === normName(clean)) ?? (fresh.length === 1 ? fresh[0] : null);
+    if (!group) throw new Error(`StreamBIM visar ingen ny grupp${callError ? ` (anropet gav: ${callError})` : ''}.`);
+    const notes = callError ? ['kontrollerad genom omläsning'] : [];
+    const refresh = async () => {
+      const ms = await loadMemberships();
+      if (ms) applyMemberships([group], ms.filter((m) => m.groupId === group.id));
+      return !!ms;
+    };
+    await refresh();
+    const me = String(email ?? '');
+    const isMe = (id) => String(id).toLowerCase() === me.toLowerCase();
+    if (me && !group.adminIds.some(isMe)) {
+      try { await transport.request({ url: url('groupMemberCreate'), method: 'POST', body: J.memberBody(group.id, me, true), contentType: settings.write?.contentType }); } catch { /* 201 kommer som fel: läs tillbaka */ }
+      const ok = await refresh();
+      if (!ok || !group.adminIds.some(isMe)) notes.push('du kunde inte läggas till som gruppadmin, gör det i StreamBIM:s gruppinställningar');
+    }
+    return { group, note: notes.join('; ') };
+  }
+
+  return { init, myLevel, loadWorkflows, peekWorkflows, loadNames, loadGroups, loadMemberships, loadStatuses, countTopics, canWrite, save, setMember, createGroup, get mode() { return transport.mode; } };
 }

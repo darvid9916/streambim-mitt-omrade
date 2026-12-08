@@ -4,7 +4,8 @@
 // Relationsnamnen (general-access, can-close m.fl.) och sökvägen är desamma som i StreamBIM (Diagnostik i Test 1).
 // Som i StreamBIM:s datamodell håller ärendebehörigheterna grupper och editors användare.
 // Gruppmedlemskap är egna resurser (group-members). POST och DELETE beter sig som live: ändringen görs, men
-// svaret (201/204) kommer fram som ett fel, eftersom makeApiRequest bara släpper igenom 200.
+// svaret (201/204) kommer fram som ett fel, eftersom makeApiRequest bara släpper igenom 200. Samma sak för nya grupper
+// (POST /groups). Där sätts @ före namnet, som i StreamBIM:s grupplista (antaget, inte verifierat).
 // Alla personer och e-postadresser är påhittade (example.com), eftersom GitHub Pages är publikt.
 
 const PROJECT = '5364';
@@ -95,15 +96,21 @@ function buildDb() {
     const members = PEOPLE.filter((x) => x[3].includes(gid));
     members.forEach(([email], i) => memberships.push({ id: String(mid++), groupId: gid, userId: email, isAdmin: email === 'admin@example.com' || (i === 0 && !members.some((m) => m[0] === 'admin@example.com')) }));
   }
-  return { workflows, topics, memberships, nextMemberId: mid };
+  return { workflows, topics, memberships, nextMemberId: mid, groups: GROUPS.map((g) => [...g]), nextGroupId: 100 };
 }
 
 // Demo-roller: admin = projektadmin, user = vanlig användare i gruppen "se", editor = Workflows admin i gruppen
 // "redigera", none = vanlig användare utan åtkomstgrupp.
 const ROLE_USER = { admin: 'admin@example.com', user: 'platschef@example.com', editor: 'bim@example.com', none: 'konsult@example.com' };
 
-export function mockTransport({ role = 'admin', latency = 120, injectSelf = false } = {}) {
+// accessGroups = false: projektet saknar åtkomstgrupperna (som ett nytt projekt), så att de kan skapas i demon.
+export function mockTransport({ role = 'admin', latency = 120, injectSelf = false, accessGroups = true } = {}) {
   const db = buildDb();
+  if (!accessGroups) {
+    const ids = ['8', '9'];
+    db.groups = db.groups.filter(([id]) => !ids.includes(id));
+    db.memberships = db.memberships.filter((m) => !ids.includes(m.groupId));
+  }
   const me = ROLE_USER[role] ?? ROLE_USER.admin;
   const wait = () => new Promise((r) => setTimeout(r, latency * (0.5 + Math.random())));
   const page = (list, q) => {
@@ -139,7 +146,13 @@ export function mockTransport({ role = 'admin', latency = 120, injectSelf = fals
         return { data: structuredClone(wf) };
       }
     }
-    if (rest === '/groups') return page(GROUPS.map(([id, name]) => ({ type: 'groups', id, attributes: { name, 'is-read-only': READ_ONLY_GROUPS.includes(id), 'is-imported': false },
+    if (rest === '/groups' && method === 'POST') {
+      const name = String(body?.data?.attributes?.name ?? '').trim();
+      if (!name) throw new Error('422 namn saknas');
+      db.groups.push([String(db.nextGroupId++), name.startsWith('@') ? name : `@${name}`]);
+      throw new DOMException('Failed to execute postMessage (HTTP 201)', 'DataCloneError');
+    }
+    if (rest === '/groups') return page(db.groups.map(([id, name]) => ({ type: 'groups', id, attributes: { name, 'is-read-only': READ_ONLY_GROUPS.includes(id), 'is-imported': false },
       relationships: { 'group-members': { data: db.memberships.filter((m) => m.groupId === id).map((m) => ({ type: 'group-members', id: m.id })) } } })), q);
     if (rest === '/users') {
       const ids = JSON.parse(q.get('filter[groups]') ?? '[]');
@@ -152,7 +165,7 @@ export function mockTransport({ role = 'admin', latency = 120, injectSelf = fals
     if (rest === '/group-members' && method === 'POST') {
       const rel = body?.data?.relationships ?? {};
       const m = { id: String(db.nextMemberId++), groupId: rel.group?.data?.id, userId: rel.user?.data?.id, isAdmin: !!body?.data?.attributes?.['is-admin'] };
-      if (!GROUPS.some(([id]) => id === m.groupId) || !PEOPLE.some((x) => x[0] === m.userId)) throw new Error('422 ogiltig grupp eller användare');
+      if (!db.groups.some(([id]) => id === m.groupId) || !PEOPLE.some((x) => x[0] === m.userId)) throw new Error('422 ogiltig grupp eller användare');
       if (READ_ONLY_GROUPS.includes(m.groupId)) throw new Error('403 gruppen är skrivskyddad');
       db.memberships.push(m);
       throw new DOMException('Failed to execute postMessage (HTTP 201)', 'DataCloneError');
@@ -184,7 +197,7 @@ export function mockTransport({ role = 'admin', latency = 120, injectSelf = fals
     const flows = db.workflows.filter((w) => w.attributes['workflow-type'] === 'workflow');
     const wf = flows[Math.floor(Math.random() * flows.length)];
     const rel = wf.relationships['can-comment'];
-    const g = GROUPS[Math.floor(Math.random() * GROUPS.length)][0];
+    const g = db.groups[Math.floor(Math.random() * db.groups.length)][0];
     const i = rel.data.findIndex((d) => d.id === g);
     if (i >= 0) rel.data.splice(i, 1); else rel.data.push({ type: 'groups', id: g });
     return `${wf.attributes.name}: Kommentera ${i >= 0 ? 'borttaget för' : 'tillagt för'} grupp ${g}`;

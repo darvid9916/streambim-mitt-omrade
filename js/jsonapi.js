@@ -46,11 +46,16 @@ export function mapChecklist(r) {
 }
 
 /** POST-kropp för att lägga till en person i en grupp, som StreamBIM:s egen app gör det. */
-export const memberBody = (groupId, userId) => ({
+export const memberBody = (groupId, userId, isAdmin = false) => ({
   data: {
-    type: 'group-members', attributes: { 'is-admin': false },
+    type: 'group-members', attributes: { 'is-admin': !!isAdmin },
     relationships: { group: { data: { type: 'groups', id: String(groupId) } }, user: { data: { type: 'users', id: String(userId) } } },
   },
+});
+
+/** POST-kropp för en ny grupp: samma fält som StreamBIM:s formulär "Skapa ny grupp" (gruppnamn, organisation, beskrivning). */
+export const groupBody = ({ name, description = '' }) => ({
+  data: { type: 'groups', attributes: { name: String(name), description: String(description ?? ''), organization: '' } },
 });
 
 // StreamBIM returnerar statusnamnen på engelska (t.ex. "open").

@@ -147,3 +147,8 @@ details.about summary { cursor: pointer; color: var(--muted); }
 /* Åtkomstgrupper */
 .chip.access { background: var(--accent); color: var(--accent-fg); margin-left: 6px; }
 .scope ul { margin: 2px 0 2px 18px; padding: 0; }
+
+/* Ny grupp */
+.newgroup .field { display: grid; gap: 2px; max-width: 420px; }
+.newgroup input[type=text] { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.newgroup p { margin: 2px 0; }
