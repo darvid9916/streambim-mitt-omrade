@@ -297,7 +297,8 @@ export function createApi(transport, apiCfg, settings) {
 
   /**
    * Skapar en grupp i projektet (kräver projektadmin i StreamBIM). Som i StreamBIM:s eget formulär blir den som skapar
-   * gruppen gruppadmin. POST svarar 201, som makeApiRequest inte släpper igenom, så resultatet avgörs genom omläsning.
+   * gruppen gruppadmin (StreamBIM gör det inte själv). POST /groups svarade 200 i Test 1 (2026-12-08), men resultatet avgörs
+   * ändå genom omläsning, eftersom makeApiRequest inte släpper igenom andra svar.
    * → { group, note }  group = den nya gruppen som StreamBIM visar den (namnet kan skilja sig från det som skickades).
    */
   async function createGroup({ name, description = '' }) {

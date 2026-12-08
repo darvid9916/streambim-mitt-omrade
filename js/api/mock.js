@@ -5,7 +5,7 @@
 // Som i StreamBIM:s datamodell håller ärendebehörigheterna grupper och editors användare.
 // Gruppmedlemskap är egna resurser (group-members). POST och DELETE beter sig som live: ändringen görs, men
 // svaret (201/204) kommer fram som ett fel, eftersom makeApiRequest bara släpper igenom 200. Samma sak för nya grupper
-// (POST /groups). Där sätts @ före namnet, som i StreamBIM:s grupplista (antaget, inte verifierat).
+// (POST /groups). Där sätts @ före namnet, som StreamBIM gör (verifierat i Test 1 2026-12-08, där svaret var 200).
 // Alla personer och e-postadresser är påhittade (example.com), eftersom GitHub Pages är publikt.
 
 const PROJECT = '5364';
