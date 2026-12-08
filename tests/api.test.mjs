@@ -196,18 +196,6 @@ const ready = createApi(live, apiCfg, on);
 await ready.init(); await ready.loadWorkflows();
 assert.equal(ready.canWrite().ok, true, 'testprojekt + påslaget + verifierade fält');
 
-// Diagnostik läser bara
-const report = await api.probe();
-assert.ok(report.steps.every((s) => s.ok || s.name.includes('/pgw/') || s.name.startsWith('Historik?')), JSON.stringify(report.steps.filter((s) => !s.ok)));
-assert.equal(report.base, '/project-5364/api/v1/v2');
-assert.equal(report.workflows.length, 5);
-assert.deepEqual(report.workflows.find((w) => w.id === '9001').fields.editors, { count: 1, types: ['users'] });
-assert.ok(!JSON.stringify(report.workflows).includes('@example.com'), 'översikten innehåller inga e-postadresser');
-assert.ok(report.steps.some((s) => s.name.includes('@Project')), 'gruppen med flest medlemmar provas');
-assert.ok(report.fields.some((f) => f.field === 'can-close' && f.suggested === 'close'));
-assert.ok(report.steps.some((s) => s.name.includes('group-members') && s.ok));
-assert.ok(report.steps.some((s) => s.name.startsWith('Historik?')), 'historik provas');
-
 // Logg: när listan läses om syns ändringar som gjorts direkt i StreamBIM
 const t2 = mockTransport({ latency: 0 });
 const api2 = createApi(t2, apiCfg, settings);

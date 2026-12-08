@@ -17,8 +17,8 @@ import { xlsx } from './xlsx.js';
 const S = {
   api: null, transport: null, settings: null, apiCfg: null, mode: 'live', projectId: '', email: '', level: null, editable: false,
   workflows: [], groups: [], users: new Map(), memberSource: '', statuses: [], mapping: null, topics: new Map(),
-  draft: {}, mdraft: {}, tab: 'overview', expanded: false, probe: null, openGroups: new Set(), check: null,
-  filter: { who: '', wf: '', q: '', qOverview: '', qMatrix: '', qEditors: '', qChecklists: '', qGroups: '', onlyWithRights: true, perms: new Set(GROUP_PERM_KEYS), log: 'all' },
+  draft: {}, mdraft: {}, tab: 'overview', expanded: false, openGroups: new Set(), check: null,
+  filter: { who: '', wf: '', q: '', qOverview: '', qMatrix: '', qEditors: '', qChecklists: '', qGroups: '', onlyWithRights: true, perms: new Set(GROUP_PERM_KEYS), log: { src: 'all', period: 'all', q: '' } },
 };
 
 // ---------- små hjälpare ----------
@@ -181,7 +181,7 @@ function renderNotices() {
   if (S.mode === 'live' && unverified.length) {
     const missing = unverified.filter((p) => !S.mapping.fields[p].length);
     items.push(h('p', null, h('strong', null, 'Behörighetsfälten är inte verifierade. '),
-      `Matrisen bygger på fält som widgeten gissat utifrån namnet${missing.length ? `, och ${missing.map((p) => permOf(p).label).join(', ')} hittades inte alls` : ''}. Kör fliken Diagnostik och fyll i config/api.json. Skrivning är avstängd tills dess.`));
+      `Matrisen bygger på fält som widgeten gissat utifrån namnet${missing.length ? `, och ${missing.map((p) => permOf(p).label).join(', ')} hittades inte alls` : ''}. Fyll i permissionFields i config/api.json. Skrivning är avstängd tills dess.`));
   }
   notice(items.length ? items : '', unverified.length && S.mode === 'live' ? 'warn' : 'info');
 }
@@ -204,7 +204,7 @@ function setTab(tab) {
 }
 
 function renderAll() {
-  ({ overview: renderOverview, matrix: renderMatrix, editors: renderEditors, checklists: renderChecklists, groups: renderGroups, log: renderLog, diag: renderDiag })[S.tab]?.();
+  ({ overview: renderOverview, matrix: renderMatrix, editors: renderEditors, checklists: renderChecklists, groups: renderGroups, log: renderLog })[S.tab]?.();
   renderDraftBar();
 }
 
@@ -741,10 +741,39 @@ function startWatch() {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') recheck({ quiet: true }); });
 }
 
+const LOG_SOURCES = [['all', 'Allt'], ['streambim', 'Ändrat i StreamBIM'], ['widget', 'Sparat i widgeten'], ['member', 'Gruppmedlemmar']];
+const LOG_PERIODS = [['all', 'All tid'], ['1', 'Idag'], ['7', '7 dagar'], ['30', '30 dagar']];
+const logSrc = (e) => (e.kind === 'member' ? 'member' : e.source === 'StreamBIM' ? 'streambim' : 'widget');
+/** Loggens tid är sv-SE ("2026-12-07 14:03:22"). Rader som inte går att tolka tas alltid med. */
+function inPeriod(e, period) {
+  if (period === 'all') return true;
+  const t = Date.parse(String(e.at ?? '').replace(' ', 'T'));
+  if (Number.isNaN(t)) return true;
+  const from = new Date(); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - (Number(period) - 1));
+  return t >= from.getTime();
+}
+/** Fritext: alla ord måste finnas någonstans i raden (arbetsflöde, person, grupp, behörighet, ändring, tid …). */
+function logMatches(e, q) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const text = [e.at, e.source ?? 'Widget', e.by, e.workflowName, e.permLabel, e.principalName, e.action, e.result].join(' ').toLowerCase();
+  return words.every((w) => text.includes(w));
+}
+/** Kolumnerna som visas i fliken (Projekt är alltid detsamma och visas bara i exporten). */
+const LOG_VIEW = LOG_HEAD.map((x, i) => [x, i]).filter(([x]) => x !== 'Projekt');
+
 function renderLog() {
+  const sec = $('tab-log');
   const all = readLog(S.projectId, S.mode);
   const f = S.filter.log;
-  const log = all.filter((e) => f === 'all' || (f === 'streambim' ? e.source === 'StreamBIM' : f === 'widget' ? (e.source ?? 'Widget') === 'Widget' && e.kind !== 'member' : f === 'member' ? e.kind === 'member' : true));
+  const set = (patch) => { Object.assign(f, patch); renderLog(); };
+  const base = all.filter((e) => inPeriod(e, f.period) && logMatches(e, f.q));
+  const log = base.filter((e) => f.src === 'all' || logSrc(e) === f.src);
+  const count = (src) => (src === 'all' ? base.length : base.filter((e) => logSrc(e) === src).length);
+  const active = f.src !== 'all' || f.period !== 'all' || f.q;
+  const seg = (items, cur, key, withCount) => h('span', { class: 'seg', role: 'group' }, items.map(([v, t]) =>
+    h('button', { type: 'button', class: cur === v ? 'on' : null, 'aria-pressed': cur === v ? 'true' : 'false', onclick: () => set({ [key]: v }) }, withCount ? `${t} (${count(v)})` : t)));
+
   let armed = false;
   const clearBtn = h('button', { type: 'button', class: 'ghost' }, 'Rensa logg');
   clearBtn.addEventListener('click', () => {
@@ -757,31 +786,42 @@ function renderLog() {
   const c = S.check;
   const status = !c ? 'Inte kontrollerat ännu.'
     : !c.prevAt ? `Bevakningen startade ${c.at}. Ändringar som görs i StreamBIM efter det visas här.`
-      : `Senast kontrollerat ${c.at}, jämfört med ${c.prevAt}: ${c.found ? `${c.found} ${c.found === 1 ? 'ändring gjord' : 'ändringar gjorda'} direkt i StreamBIM` : 'inga ändringar gjorda direkt i StreamBIM'}.${c.skipped ? ` ${c.skipped} arbetsflöden kunde inte läsas helt och jämfördes inte.` : ''}`;
-  $('tab-log').replaceChildren(...[
-    h('p', { class: 'small' }, 'Loggen visar ändringar av arbetsflödena och checklistornas åtkomst: dels de som sparats i widgeten, dels de som gjorts direkt i StreamBIM (behörigheter, redigerare, namn, beskrivning, förvald ansvarig, titelmall, tidsfrist, etiketter, prioritet, kostnad, klassificering, logotyp, nya och borttagna flöden och checklistor). Gruppmedlemskap som ändrats i widgeten loggas också.'),
-    S.mode === 'live' ? h('p', { class: 'muted small' }, h('strong', null, 'Ändringar som gäller dig själv syns inte här. '), 'StreamBIM visar alltid den inloggade som redigerare, så om någon tar bort dig som redigerare ser ditt konto ingen skillnad. Andra användare ser ändringen.') : null,
-    h('p', { class: 'muted small' }, `StreamBIM har ingen historik för arbetsflöden som går att läsa. Widgeten jämför därför med hur flödena såg ut vid förra kontrollen${watch > 0 ? `, och kontrollerar automatiskt var ${watch}:e sekund medan widgeten är öppen` : ''}. För ändringar gjorda av andra syns inte vem som gjorde dem (StreamBIM visar det inte), och tiden anges som "efter" förra kontrollen. Loggen och jämförelsebilden sparas i den här webbläsaren.`),
-    S.mode === 'live' && !storageOk() ? h('p', { class: 'notice warn' }, h('strong', null, 'Webbläsaren blockerar widgetens lagring. '),
-      'Det är vanligt när tredjepartscookies är blockerade. Loggen och jämförelsebilden finns då bara kvar tills sidan laddas om, så ändringar som görs medan widgeten är stängd kan inte upptäckas. Tillåt cookies och webbplatsdata för darvid9916.github.io i webbläsarens inställningar (eller för [*.]github.io), och ladda om. Exportera loggen innan du laddar om.') : null,
+      : `Senast kontrollerat ${c.at}: ${c.found ? `${c.found} ${c.found === 1 ? 'ändring' : 'ändringar'} direkt i StreamBIM` : 'inga nya ändringar i StreamBIM'}.${c.skipped ? ` ${c.skipped} arbetsflöden kunde inte läsas helt.` : ''}`;
+  // Klick på ett namn i tabellen söker på det.
+  const searchable = new Set(['Arbetsflöde/grupp', 'Grupp/användare', 'Behörighet/fält']);
+  const cell = (head, v) => (v && searchable.has(head)
+    ? h('td', null, h('button', { type: 'button', class: 'link', title: `Visa bara rader med "${v}"`, onclick: () => set({ q: v }) }, v))
+    : h('td', null, v ?? ''));
+
+  paint(sec,
     h('div', { class: 'toolbar' }, checkBtn,
       S.mode === 'demo' && S.transport?.simulateExternalChange ? h('button', { type: 'button', onclick: () => { notice(h('p', null, `Demo: ${S.transport.simulateExternalChange()} (som om någon ändrat i StreamBIM). Klicka på Leta efter ändringar.`)); } }, 'Demo: ändra något i "StreamBIM"') : null,
-      h('span', { class: 'muted small' }, status)),
-    h('p', { class: 'muted small' }, `Automatisk kontroll: ${watch > 0 ? `var ${watch}:e sekund` : 'av'}`,
-      S.watch?.last ? ` · senast ${S.watch.last} (${S.watch.count} st sedan start)` : ' · ingen ännu sedan start',
-      ` · lagring i webbläsaren: ${S.mode === 'demo' ? 'demo (bara i minnet)' : storageOk() ? 'fungerar' : 'blockerad'}`,
-      ` · v${S.settings.version}`,
-      S.watch?.error ? h('span', { class: 'del' }, ` · senaste kontrollen misslyckades ${S.watch.error}`) : null),
+      h('span', { class: 'muted small' }, status),
+      S.watch?.error ? h('span', { class: 'del small' }, `Senaste kontrollen misslyckades ${S.watch.error}`) : null),
+    S.mode === 'live' && !storageOk() ? h('p', { class: 'notice warn' }, h('strong', null, 'Webbläsaren blockerar widgetens lagring. '),
+      'Det är vanligt när tredjepartscookies är blockerade. Loggen och jämförelsebilden finns då bara kvar tills sidan laddas om, så ändringar som görs medan widgeten är stängd kan inte upptäckas. Tillåt cookies och webbplatsdata för darvid9916.github.io i webbläsarens inställningar (eller för [*.]github.io), och ladda om. Exportera loggen innan du laddar om.') : null,
     h('div', { class: 'toolbar' },
-      h('label', null, 'Visa ', h('select', { onchange: (e) => { S.filter.log = e.target.value; renderLog(); } },
-        [['all', 'Allt'], ['streambim', 'Ändrat direkt i StreamBIM'], ['widget', 'Sparat i widgeten (arbetsflöden)'], ['member', 'Gruppmedlemmar']].map(([v, t]) => h('option', { value: v, selected: f === v }, t)))),
+      h('input', { type: 'search', placeholder: 'Sök arbetsflöde, person, grupp, ändring…', value: f.q, 'aria-label': 'Sök i loggen', dataset: { focus: 'q-log' }, oninput: (e) => set({ q: e.target.value }) }),
+      seg(LOG_PERIODS, f.period, 'period', false),
+      active ? h('button', { type: 'button', class: 'link', onclick: () => set({ src: 'all', period: 'all', q: '' }) }, 'Rensa filter') : null),
+    h('div', { class: 'toolbar' }, seg(LOG_SOURCES, f.src, 'src', true),
       h('span', { class: 'muted small' }, `${log.length} av ${all.length} rader`),
       h('span', { class: 'grow' }),
-      h('button', { type: 'button', onclick: () => download(`${fileBase()}_logg.csv`, toCsv([LOG_HEAD, ...log.map(logRow)]), 'text/csv;charset=utf-8') }, 'Exportera logg (CSV)'),
+      h('button', { type: 'button', title: 'Exporterar raderna som visas', onclick: () => download(`${fileBase()}_logg.csv`, toCsv([LOG_HEAD, ...log.map(logRow)]), 'text/csv;charset=utf-8') }, 'Exportera (CSV)'),
       clearBtn),
     h('div', { class: 'scroll' }, h('table', { class: 'grid compact' },
-      h('thead', null, h('tr', null, LOG_HEAD.map((x) => h('th', null, x)))),
-      h('tbody', null, log.length ? log.map((e) => h('tr', { class: e.source === 'StreamBIM' ? 'ext' : null }, logRow(e).map((v) => h('td', null, v ?? '')))) : h('tr', null, h('td', { colspan: LOG_HEAD.length, class: 'muted' }, 'Inga ändringar ännu.')))))].filter(Boolean));
+      h('thead', null, h('tr', null, LOG_VIEW.map(([x]) => h('th', null, x)))),
+      h('tbody', null, log.length
+        ? log.map((e) => { const r = logRow(e); return h('tr', { class: e.source === 'StreamBIM' ? 'ext' : null }, LOG_VIEW.map(([x, i]) => cell(x, r[i]))); })
+        : h('tr', null, h('td', { colspan: LOG_VIEW.length, class: 'muted' }, all.length ? 'Inga rader matchar filtret.' : 'Inga ändringar ännu.'))))),
+    h('details', { class: 'about small' }, h('summary', null, 'Om loggen'),
+      h('p', null, 'Loggen visar ändringar av arbetsflödena och checklistornas åtkomst: dels de som sparats i widgeten, dels de som gjorts direkt i StreamBIM (behörigheter, redigerare, namn, beskrivning, förvald ansvarig, titelmall, tidsfrist, etiketter, prioritet, kostnad, klassificering, logotyp, nya och borttagna flöden och checklistor). Gruppmedlemskap som ändrats i widgeten loggas också. Rader som ändrats direkt i StreamBIM är gulmarkerade.'),
+      h('p', null, `StreamBIM har ingen historik för arbetsflöden som går att läsa. Widgeten jämför därför med hur flödena såg ut vid förra kontrollen${watch > 0 ? `, och kontrollerar automatiskt var ${watch}:e sekund medan widgeten är öppen` : ''}. För ändringar gjorda av andra syns inte vem som gjorde dem (StreamBIM visar det inte), och tiden anges som "efter" förra kontrollen. Loggen och jämförelsebilden sparas i den här webbläsaren.`),
+      S.mode === 'live' ? h('p', null, h('strong', null, 'Ändringar som gäller dig själv syns inte här. '), 'StreamBIM visar alltid den inloggade som redigerare, så om någon tar bort dig som redigerare ser ditt konto ingen skillnad. Andra användare ser ändringen.') : null,
+      h('p', { class: 'muted' }, `Automatisk kontroll: ${watch > 0 ? `var ${watch}:e sekund` : 'av'}`,
+        S.watch?.last ? ` · senast ${S.watch.last} (${S.watch.count} st sedan start)` : ' · ingen ännu sedan start',
+        ` · lagring i webbläsaren: ${S.mode === 'demo' ? 'demo (bara i minnet)' : storageOk() ? 'fungerar' : 'blockerad'}`,
+        ` · v${S.settings.version}`)));
 }
 
 // ---------- Export ----------
@@ -821,45 +861,6 @@ function exportXlsx() {
     ...memberRows().map((r) => ['Gruppmedlem', r.groupName, '', un(r.u), r.action])];
   if (draft.length) sheets.splice(1, 0, { name: 'Utkast (osparat)', rows: [['Typ', 'Arbetsflöde/grupp', 'Behörighet', 'Grupp/person', 'Ändring'], ...draft] });
   download(`${fileBase()}.xlsx`, xlsx(sheets), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-}
-
-// ---------- Diagnostik (bara läsning) ----------
-function renderDiag() {
-  const sec = $('tab-diag');
-  const runBtn = h('button', { class: 'primary', type: 'button' }, S.probe ? 'Kör igen' : 'Kör diagnostik');
-  runBtn.addEventListener('click', async () => {
-    runBtn.disabled = true; runBtn.textContent = 'Läser…';
-    try { S.probe = await S.api.probe(); } catch (e) { S.probe = { error: errText(e), steps: [], fields: [] }; }
-    renderDiag();
-  });
-  const p = S.probe;
-  const parts = [
-    h('p', null, 'Diagnostiken ', h('strong', null, 'läser'), ' från StreamBIM (den skriver aldrig) och visar råa svar. Använd den i Test 1, Sweco för att bekräfta endpoints och vilka fält i ett arbetsflöde som håller behörigheterna. Stegen "Historik?" provar om StreamBIM har en historik för arbetsflöden; fel där är väntade.'),
-    h('div', { class: 'toolbar' }, runBtn, p ? h('button', { type: 'button', onclick: () => download(`${fileBase()}_diagnostik.json`, JSON.stringify(p, null, 2), 'application/json') }, 'Ladda ner rapport') : null,
-      p ? h('button', { type: 'button', onclick: () => navigator.clipboard?.writeText(JSON.stringify(p, null, 2)) }, 'Kopiera rapport') : null),
-  ];
-  if (p) {
-    if (p.error) parts.push(h('p', { class: 'error' }, p.error));
-    parts.push(h('p', { class: 'small' }, `Projekt ${p.projectId} · ${p.email} · bas: ${p.base ?? 'ingen fungerade'} · medlemmar läses via: ${S.memberSource || '–'}`));
-    parts.push(h('div', { class: 'scroll' }, h('table', { class: 'grid compact' },
-      h('thead', null, h('tr', null, h('th', null, 'Steg'), h('th', null, 'Resultat'), h('th', { class: 'num' }, 'ms'), h('th', null, 'Svar'))),
-      h('tbody', null, p.steps.map((s) => h('tr', null, h('td', null, s.name, h('div', { class: 'muted small mono' }, s.url)),
-        h('td', { class: s.ok ? 'add' : 'del' }, s.ok ? `OK · ${s.count} rader${s.total != null ? ` (totalt ${s.total})` : ''}` : s.error),
-        h('td', { class: 'num' }, s.ms),
-        h('td', null, s.ok ? h('details', null, h('summary', null, 'Visa'), h('pre', { class: 'mono' }, JSON.stringify(s.sample, null, 2).slice(0, 4000))) : '')))))));
-    parts.push(h('h3', null, 'Fält i arbetsflödet som kan vara behörigheter'));
-    parts.push(p.fields.length ? h('div', { class: 'scroll' }, h('table', { class: 'grid compact' },
-      h('thead', null, h('tr', null, h('th', null, 'Fält'), h('th', null, 'Källa'), h('th', null, 'Innehåller'), h('th', { class: 'num' }, 'Antal'), h('th', null, 'Förslag'), h('th', null, 'I config/api.json'))),
-      h('tbody', null, p.fields.map((d) => {
-        const conf = PERM_KEYS.find((k) => (S.apiCfg.permissionFields[k] ?? []).includes(d.field));
-        return h('tr', null, h('td', { class: 'mono' }, d.field), h('td', null, d.source === 'relationship' ? 'relation' : 'attribut'),
-          h('td', null, d.kinds.map((k) => (k === 'g' ? 'grupper' : k === 'u' ? 'användare' : k)).join(', ') || '(tom)'), h('td', { class: 'num' }, d.count),
-          h('td', null, d.suggested ? permOf(d.suggested).label : '–'), h('td', null, conf ? permOf(conf).label : '–'));
-      }))))
-      : h('p', { class: 'muted' }, 'Inga listfält hittades. Behörigheterna kanske ligger i en egen resurs: skicka rapporten för analys.'));
-    parts.push(h('p', { class: 'muted small' }, 'Rapporten innehåller namn och e-postadresser från projektet. Dela den inte publikt.'));
-  }
-  sec.replaceChildren(...parts);
 }
 
 // ---------- händelser ----------

@@ -3,7 +3,7 @@
 // VIKTIGT: StreamBIM dokumenterar inte vilka fält i ett arbetsflöde som håller behörigheterna. Därför:
 // - config/api.json → permissionFields anger fälten när de är verifierade;
 // - tom lista betyder "okänt": då föreslår suggest() ett fält utifrån namnet, och widgeten märker det som overifierat;
-// - fliken Diagnostik visar alla fält i ett riktigt arbetsflöde, så att mappningen kan bekräftas.
+// - fälten verifierades i Test 1, Sweco (2026-12-01) och står i config/api.json.
 
 import { PERM_KEYS, pkey, parsePkey, allowedFor } from './model.js';
 
@@ -171,7 +171,7 @@ export function patchBody(r, wf, after, mapping) {
     const wrong = next.filter((p) => !before.includes(p) && !allowedFor(perm, parsePkey(p).kind));
     if (wrong.length) throw new Error(perm === 'edit' ? `Redigera flödet ges bara till personer, inte grupper (${wrong.join(', ')}).` : `"${perm}" ges bara till grupper, inte personer (${wrong.join(', ')}).`);
     const fields = mapping.fields[perm] ?? [];
-    if (!fields.length) throw new Error(`Fältet för "${perm}" är okänt. Kör Diagnostik och fyll i config/api.json.`);
+    if (!fields.length) throw new Error(`Fältet för "${perm}" är okänt. Fyll i permissionFields i config/api.json.`);
     const typeOf = (field, kind) => {
       const seen = (relData(r, field) ?? []).find((d) => (KIND_OF_TYPE[d.type] ?? '') === kind);
       return seen?.type ?? (kind === 'g' ? 'groups' : 'users');

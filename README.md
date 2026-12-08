@@ -9,14 +9,13 @@ Adminverktyg för projektets arbetsflöden i StreamBIM:
 - **Sök genom att skriva:** filtren (grupp/person, arbetsflöde) och fälten för att lägga till grupper och personer är sökbara: skriv en del av namnet och välj i listan eller tryck Enter. Varje flik har ett eget sökfält, och fältet behåller markören medan man skriver.
 - **Grupper:** medlemmar, deras roll i projektet och gruppens behörigheter. Projektadmin kan **lägga till och ta bort personer** i grupper.
 - **Redigering:** projektadmin och högre kan ändra behörigheter och gruppmedlemmar. Ändringarna samlas i ett utkast och visas före/efter. De skrivs till StreamBIM först efter en bekräftelse. Andra roller ser en skrivskyddad vy.
-- **Logg och export:** loggen visar ändringar av arbetsflödena, både de som sparats i widgeten (vem, när, vad, resultat) och de som gjorts **direkt i StreamBIM** (upptäckta genom jämförelse, se nedan). Gruppmedlemskap som ändrats i widgeten loggas också. Allt kan exporteras till Excel (behörigheter, arbetsflöden, medlemmar, logg) eller CSV.
-- **Diagnostik:** läser och visar StreamBIM:s råa svar, för att verifiera endpoints och fältnamn. Den skriver aldrig.
+- **Logg och export:** loggen visar ändringar av arbetsflödena, både de som sparats i widgeten (vem, när, vad, resultat) och de som gjorts **direkt i StreamBIM** (upptäckta genom jämförelse, se nedan). Gruppmedlemskap som ändrats i widgeten loggas också. Loggen filtreras med ett sökfält (alla ord måste finnas i raden), knappar för källa (Ändrat i StreamBIM, Sparat i widgeten, Gruppmedlemmar, med antal) och tid (Idag, 7 dagar, 30 dagar). Klick på ett arbetsflöde, en behörighet eller ett namn i tabellen söker på det. Allt kan exporteras till Excel (behörigheter, arbetsflöden, medlemmar, logg) eller CSV.
 
 Widgeten är statisk (HTML och JavaScript, inget byggsteg, inga beroenden) och körs på GitHub Pages.
 
 ## Vad StreamBIM:s API stödjer
 
-Verifierat med fliken Diagnostik i Test 1, Sweco, 2026-12-01 (bara läsning):
+Verifierat i Test 1, Sweco, 2026-12-01 (bara läsning, med en diagnostikflik som togs bort 2026-12-08):
 
 | Behov | Stöd | Status |
 |---|---|---|
@@ -34,7 +33,7 @@ Verifierat med fliken Diagnostik i Test 1, Sweco, 2026-12-01 (bara läsning):
 | Steg per arbetsflöde | ❌ finns inte | Status är gemensam för projektet och behörigheter gäller hela flödet |
 | Se, skapa, redigera var för sig | ⚠️ inte separat | Ingår alla i `general-access` |
 | **Godkänna (sätta som klar)** | ❌ **ingen egen lista i API:t** | StreamBIM:s guide nämner "Can set as done", men arbetsflödet har inget sådant fält i API:t. Visas därför inte i matrisen |
-| Historik för arbetsflöden | ❌ finns inte i StreamBIM:s app | Ingen audit-/historikresurs används av appen (`rendrao-*.js`, 2026-12-02). Diagnostik provar ändå några gissade adresser (`historyProbe` i `config/api.json`) |
+| Historik för arbetsflöden | ❌ finns inte i StreamBIM:s app | Ingen audit-/historikresurs används av appen (`rendrao-*.js`, 2026-12-02). Några gissade historikadresser provades utan träff |
 | Delad ändringslogg | ❌ ingen lämplig plats i API:t | Loggen sparas i adminens webbläsare och följer med i exporten |
 
 Behörighetsfälten i ett arbetsflöde (`config/api.json` → `permissionFields`). I StreamBIM:s datamodell (`rendrao/models/workflow`) är de sju ärendebehörigheterna listor med **grupper** och `editors` en lista med **användare**. Widgeten följer samma uppdelning: den ger aldrig en grupp rätt att redigera flödet eller en person en ärendebehörighet. En äldre post av fel slag (om API:t någon gång har fått en) visas i rött och kan bara tas bort.
@@ -103,10 +102,10 @@ Samma spärrar gäller gruppmedlemmar (utom villkor 3). Efter varje sparning lä
 ```
 index.html                  sidan som StreamBIM laddar (ingen vidarebefordran, då fastnar anslutningen)
 css/app.css                 mörkt tema i smal panel, ljust i helskärm
-js/app.js                   UI: flikar, matris, granskning, logg, export, diagnostik
+js/app.js                   UI: flikar, matris, granskning, logg, export
 js/model.js                 datamodell och regler (utkast, före/efter, matris), rena funktioner
 js/jsonapi.js               JSON:API ↔ datamodell, hittar behörighetsfält, bygger PATCH-kroppen
-js/api/streambim.js         API-lagret: alla anrop, spärrar och diagnostik
+js/api/streambim.js         API-lagret: alla anrop och spärrar
 js/api/transport.js         live: StreamBIM.API.makeApiRequest
 js/api/mock.js              demo: låtsas-StreamBIM med samma adresser och påhittade data
 js/log.js                   ändringslogg och ögonblicksbild för att upptäcka ändringar i StreamBIM (localStorage)
@@ -142,18 +141,10 @@ python -m http.server 8000      → http://localhost:8000/?mock=1
 npm test                        (eller: node tests/model.test.mjs, node tests/api.test.mjs, node tests/xlsx.test.mjs)
 ```
 
-## Första körning i Test 1, Sweco
+## Första körning i ett nytt projekt
 
-1. Öppna widgeten i Test 1, Sweco och gå till fliken **Diagnostik**. Klicka på **Kör diagnostik**. Den läser bara.
-2. Kontrollera:
-   - vilken bassökväg som svarar (`/pgw/...` eller `/project-...`);
-   - att grupper, medlemmar, din roll och ärenden läses;
-   - tabellen **Fält i arbetsflödet**: vilka relationer som finns och vad widgeten föreslår.
-3. Klicka på **Ladda ner rapport** och skicka den för analys. Lägg den inte publikt, eftersom den innehåller namn och e-postadresser.
-4. Jämför med samma arbetsflöde i StreamBIM:s inställningar. Fyll sedan i `permissionFields` i `config/api.json` med de riktiga fältnamnen.
-5. Skrivning testas först efter ditt uttryckliga godkännande: `write.enabled: true`, bara i Test 1. Gör en ändring och kontrollera den i StreamBIM:s inställningar.
-
-Fram till dess fungerar widgeten som en skrivskyddad överblick. Ett utkast kan exporteras till CSV och läggas in för hand i StreamBIM.
+1. Behörighetsfälten i `config/api.json` (`permissionFields`) är verifierade i Test 1, Sweco. Om StreamBIM byter fältnamn visar widgeten en varning och stänger av skrivning; fyll då i de nya namnen där.
+2. Skrivning görs bara i projekten under `allowedProjectIds` i `config/settings.json`, och bara efter bekräftelse i granskningsdialogen.
 
 ## Publicering
 

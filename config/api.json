@@ -54,15 +54,5 @@
   },
   "_endpoints": "users och group-members läses som StreamBIM:s egen app gör (store.findAll). Att lägga till en person i en grupp = POST group-members, att ta bort = DELETE group-members/{id} (rendrao/components/edit-group). Svaren är 201/204, som makeApiRequest inte släpper igenom (bara 200), så widgeten läser alltid tillbaka och kontrollerar.",
   "pageSize": 500,
-  "_historyProbe": "Adresser som Diagnostik provar (bara GET) för att se om StreamBIM har historik för arbetsflöden. StreamBIM:s egen app använder ingen sådan (2026-12-02), så loggen jämför i stället ögonblicksbilder.",
-  "historyProbe": [
-    "{base}/workflows/{id}/changes",
-    "{base}/workflows/{id}/history",
-    "{base}/changes?filter[workflow]={id}&page[limit]=5&page[skip]=0",
-    "{base}/workflow-changes?page[limit]=5&page[skip]=0",
-    "{base}/audit-logs?page[limit]=5&page[skip]=0",
-    "{base}/events?page[limit]=5&page[skip]=0",
-    "{base}/activities?page[limit]=5&page[skip]=0"
-  ],
   "_checklists": "Checklistor läses som StreamBIM:s egen app gör (store.query checklist, filter isDraft/onWagon/skipStatuses). Varje checklista pekar på ett arbetsflöde (workflow-type checklist) som håller redaktörer (editors), Kan se checklistans status (general-access) och Kan fylla i checklistan (can-be-assigned). StreamBIM sparar dem med workflow.save(), alltså samma PATCH som för arbetsflöden (rendrao/controllers/viewer/editchecklist, 2026-12-07)."
 }

@@ -13,7 +13,6 @@
 //   canWrite(what)               → { ok, reason }   what = 'workflows' | 'members'
 //   save(wfId, after)            → { workflow, verified, mismatch, callError }
 //   setMember(group, userId, on) → { verified, note }  lägger till/tar bort en person i en grupp
-//   probe()                      → diagnostikrapport, bara läsning
 
 import * as J from '../jsonapi.js';
 import { PERM_KEYS, groupLock, parsePkey } from '../model.js';
@@ -295,58 +294,5 @@ export function createApi(transport, apiCfg, settings) {
     return { verified, note: verified ? (callError ? 'kontrollerad genom omläsning' : '') : (callError ?? 'StreamBIM visar ingen ändring') };
   }
 
-  /** Läser (aldrig skriver) det widgeten behöver och visar råa svar, för att verifiera endpoints och fältnamn. */
-  async function probe() {
-    const steps = [];
-    const step = async (name, u) => {
-      const t = performance.now();
-      try {
-        const doc = await get(u);
-        steps.push({ name, url: u, ok: true, ms: Math.round(performance.now() - t), count: J.rows(doc).length, total: J.totalOf(doc), sample: J.rows(doc)[0] ?? doc });
-        return doc;
-      } catch (e) {
-        steps.push({ name, url: u, ok: false, ms: Math.round(performance.now() - t), error: errText(e) });
-        return null;
-      }
-    };
-    const pid = projectId ?? await transport.projectId();
-    const mail = email ?? await transport.email();
-    let b = base;
-    for (const p of apiCfg.basePaths) {
-      const candidate = p.replace('{projectId}', encodeURIComponent(pid));
-      const doc = await step(`Arbetsflöden via ${p}`, fill(apiCfg.endpoints.workflows, {}, candidate));
-      if (doc && !b) b = candidate;
-    }
-    const report = { projectId: pid, email: mail, base: b, steps, fields: [] };
-    if (!b) return report;
-    const f = (name, vars) => fill(apiCfg.endpoints[name], vars, b);
-    const list = J.rows(await get(f('workflows')).catch(() => null));
-    // Översikt utan id:n och e-post: hur många och vilka typer varje behörighetsfält håller, per arbetsflöde.
-    const filled = (r) => Object.values(r.relationships ?? {}).reduce((n, v) => n + (Array.isArray(v?.data) ? v.data.length : 0), 0);
-    report.workflows = list.map((r) => ({
-      id: String(r.id), name: J.attr(r, 'name') ?? '', title: J.attr(r, 'title') ?? '', forCreation: r.attributes?.['for-creation'] ?? null,
-      fields: Object.fromEntries(Object.entries(r.relationships ?? {}).filter(([, v]) => Array.isArray(v?.data) && v.data.length)
-        .map(([k, v]) => [k, { count: v.data.length, types: [...new Set(v.data.map((d) => d.type))] }])),
-    }));
-    const richest = [...list].sort((a, b) => filled(b) - filled(a))[0];
-    if (richest) {
-      const one = await step('Arbetsflödet med flest ifyllda behörigheter (alla fält)', f('workflow', { id: richest.id }));
-      report.fields = J.detectFields(J.rows(one)[0] ?? richest);
-      await step('Ärenden i det arbetsflödet', f('topics', { id: richest.id, limit: 5, skip: 0 }));
-    }
-    await step('Ärenden utan filter (meta)', `${b}/topics?page[limit]=1&page[skip]=0`);
-    const groups = await step('Grupper', f('groups'));
-    const members = (g) => (Array.isArray(g.relationships?.['group-members']?.data) ? g.relationships['group-members'].data.length : 0);
-    const g0 = [...J.rows(groups)].sort((x, y) => members(y) - members(x))[0];
-    if (g0) await step(`Användare i grupp ${J.attr(g0, 'name') ?? g0.id}`, f('groupUsers', { groupIds: JSON.stringify([String(g0.id)]) }));
-    await step('Alla användare (users)', f('users', { limit: 5, skip: 0 }));
-    await step('Gruppmedlemskap (group-members)', f('groupMembers', { limit: 5, skip: 0 }));
-    await step('Min roll (project-member)', f('member', { memberId: `${pid}-${mail}` }));
-    await step('Ärendestatusar', f('topicStatuses'));
-    // Finns historik för arbetsflöden? Adresserna är gissningar; de flesta förväntas svara med fel.
-    for (const tpl of apiCfg.historyProbe ?? []) await step(`Historik? ${tpl.replace('{base}', '')}`, fill(tpl, { id: richest?.id ?? '' }, b));
-    return report;
-  }
-
-  return { init, myLevel, loadWorkflows, peekWorkflows, loadNames, loadGroups, loadMemberships, loadStatuses, countTopics, canWrite, save, setMember, probe, get mode() { return transport.mode; } };
+  return { init, myLevel, loadWorkflows, peekWorkflows, loadNames, loadGroups, loadMemberships, loadStatuses, countTopics, canWrite, save, setMember, get mode() { return transport.mode; } };
 }
