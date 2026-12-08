@@ -9,7 +9,7 @@ Adminverktyg för projektets arbetsflöden i StreamBIM:
 - **Sök genom att skriva:** filtren (grupp/person, arbetsflöde) och fälten för att lägga till grupper och personer är sökbara: skriv en del av namnet och välj i listan eller tryck Enter. Varje flik har ett eget sökfält, och fältet behåller markören medan man skriver.
 - **Grupper:** medlemmar, deras roll i projektet och gruppens behörigheter. Projektadmin kan **skapa grupper** och **lägga till och ta bort personer** i grupper.
 - **Åtkomst:** bara projektadmin och högre kan öppna widgeten, om inte en projektadmin släppt in fler via två StreamBIM-grupper (se nedan). Andra ser bara ett meddelande om att de saknar åtkomst.
-- **Redigering:** projektadmin och högre kan ändra behörigheter och gruppmedlemmar. Medlemmar i gruppen "Mitt område – redigera" kan ändra behörigheter men inte gruppmedlemmar. Ändringarna samlas i ett utkast och visas före/efter. De skrivs till StreamBIM först efter en bekräftelse.
+- **Redigering:** projektadmin och högre kan ändra behörigheter och gruppmedlemmar. Medlemmar i gruppen "Mitt_område_redigera" kan ändra behörigheter men inte gruppmedlemmar. Ändringarna samlas i ett utkast och visas före/efter. De skrivs till StreamBIM först efter en bekräftelse.
 - **Logg och export:** loggen visar ändringar av arbetsflödena, både de som sparats i widgeten (vem, när, vad, resultat) och de som gjorts **direkt i StreamBIM** (upptäckta genom jämförelse, se nedan). Gruppmedlemskap som ändrats i widgeten loggas också. Loggen filtreras med ett sökfält (alla ord måste finnas i raden), knappar för källa (Ändrat i StreamBIM, Sparat i widgeten, Gruppmedlemmar, med antal) och tid (Idag, 7 dagar, 30 dagar). Klick på ett arbetsflöde, en behörighet eller ett namn i tabellen söker på det. Allt kan exporteras till Excel (behörigheter, arbetsflöden, medlemmar, logg) eller CSV.
 
 Widgeten är statisk (HTML och JavaScript, inget byggsteg, inga beroenden) och körs på GitHub Pages.
@@ -27,7 +27,7 @@ Verifierat i Test 1, Sweco, 2026-12-01 (bara läsning, med en diagnostikflik som
 | Grupper | ✅ `GET /groups` | Verifierat (11 i Test 1). Varje grupp har relationen `group-members`, och attributen `is-read-only` och `is-imported` |
 | Användare i en grupp | ✅ `GET /users?filter[groups]=["id"]` | Anropet fungerar; används nu bara som reserv |
 | Alla användare och gruppmedlemskap | ❓ `GET /users`, `GET /group-members` | Så läser StreamBIM:s egen app (`store.findAll`). Ett medlemskap = `{ group, user, is-admin }`. **Inte provat i Test 1 ännu** |
-| **Skapa grupp** | ❓ `POST /groups` med `name`, `description`, `organization` | Samma fält som StreamBIM:s formulär "Skapa ny grupp". Svaret läses inte (201): widgeten läser om grupplistan och letar upp den nya gruppen. Den som skapar läggs till som gruppadmin om StreamBIM inte redan gjort det. **Inte provat** |
+| **Skapa grupp** | ❓ `POST /groups` med `name`, `description`, `organization` | Samma fält som StreamBIM:s formulär "Skapa ny grupp". Namn med mellanslag ger 400 `groupNameIllegal` (Test 1, 2026-12-08), så mellanslag görs om till understreck. Svaret läses inte (201): widgeten läser om grupplistan och letar upp den nya gruppen. Den som skapar läggs till som gruppadmin om StreamBIM inte redan gjort det. **Att skapa en grupp med giltigt namn är inte provat ännu** |
 | **Lägga till / ta bort person i grupp** | ❓ `POST /group-members`, `DELETE /group-members/{id}` | Som StreamBIM:s app (`rendrao/components/edit-group`). Svaren är 201/204, som `makeApiRequest` inte släpper igenom, så widgeten läser alltid tillbaka och kontrollerar. **Inte provat** |
 | Min roll i projektet | ✅ `GET /project-members/{projekt}-{e-post}` → `privilege-level` | Verifierat (20 = projektadmin) |
 | Ärendestatusar | ✅ `GET /topic-statuses` | Verifierat: 4 statusar med engelska namn (t.ex. `open`), visas på svenska |
@@ -94,11 +94,11 @@ Loggen och ögonblicksbilden finns i den webbläsare där widgeten öppnas. Beva
 | Vem | Åtkomst |
 |---|---|
 | Projektadmin, kundadmin, ägare (`editMinLevel` = 20) | Alltid full åtkomst |
-| Medlem i gruppen **Mitt område – redigera** | Se allt och ändra behörigheter i arbetsflöden och checklistor. Inte gruppmedlemmar |
-| Medlem i gruppen **Mitt område – se** | Se allt, skrivskyddat |
+| Medlem i gruppen **Mitt_område_redigera** | Se allt och ändra behörigheter i arbetsflöden och checklistor. Inte gruppmedlemmar |
+| Medlem i gruppen **Mitt_område_se** | Se allt, skrivskyddat |
 | Alla andra | Bara ett meddelande om att de saknar åtkomst. Widgeten läser då inte grupper, arbetsflöden eller ärenden |
 
-- Grupperna skapas av en projektadmin, antingen med knapparna **Skapa …** i fliken Grupper eller i StreamBIM:s gruppinställningar. Namnen jämförs utan hänsyn till versaler, inledande @, mellanslag, understreck och bindestreck, så `@Mitt_område_se` räknas också. Namnen står under `access` i `config/settings.json`. Saknas grupperna har bara projektadmin åtkomst.
+- Grupperna skapas av en projektadmin, antingen med knapparna **Skapa …** i fliken Grupper eller i StreamBIM:s gruppinställningar. Namnen jämförs utan hänsyn till versaler, inledande @, mellanslag, understreck och bindestreck, så `@Mitt_område_se` och `Mitt område – se` räknas som samma grupp. StreamBIM tillåter inte mellanslag i gruppnamn (400 `groupNameIllegal`, provat i Test 1 2026-12-08), så widgeten gör om mellanslag till understreck när den skapar en grupp. Namnen står under `access` i `config/settings.json`. Saknas grupperna har bara projektadmin åtkomst.
 - Medlemmar läggs till och tas bort i fliken **Grupper** (bara projektadmin), där åtkomstgrupperna står först. De visas inte bland grupperna som kan få behörigheter, och de ger ingen behörighet i StreamBIM.
 - StreamBIM avgör ändå vad ett konto får spara. Om en medlem i "redigera" saknar rätten i StreamBIM visas sparningen som misslyckad. Det är inte provat i StreamBIM ännu.
 - Spärren sitter i widgeten och är ingen säkerhetsgräns: koden är publik, och den som kan anropa StreamBIM:s API själv kan läsa det kontot har rätt till. Widgeten ger aldrig någon mer behörighet än StreamBIM gör. Att dölja widgeten helt i StreamBIM:s meny för vissa roller är en fråga för StreamBIM:s support.

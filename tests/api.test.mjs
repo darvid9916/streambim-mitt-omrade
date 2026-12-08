@@ -118,7 +118,7 @@ for (const w of workflows) {
 }
 
 // Gruppmedlemmar: POST/DELETE ger fel (201/204 → DataCloneError) men gäller ändå, så resultatet läses tillbaka
-const el = groups.find((g) => g.name === '@EL - Elbolaget');
+const el = groups.find((g) => g.name === '@EL-Elbolaget');
 assert.deepEqual(el.adminIds, ['el1@example.com']);
 const added = await api.setMember(el, 'konsult@example.com', true);
 assert.equal(added.verified, true);
@@ -138,12 +138,14 @@ assert.equal((await api.setMember(el, 'el2@example.com', true)).note, 'redan med
   const before = (await noAccess.loadGroups()).groups;
   assert.equal(before.length, 7, 'utan åtkomstgrupper');
   const { group, note } = await noAccess.createGroup({ name: 'Mitt område – se', description: 'test' });
-  assert.equal(group.name, '@Mitt område – se', 'mocken sätter @ först');
+  assert.equal(group.name, '@Mitt_område-se', 'mellanslag blir understreck, mocken sätter @ först');
   assert.deepEqual(group.adminIds, ['admin@example.com']);
   assert.equal(note, 'kontrollerad genom omläsning');
   assert.equal((await noAccess.loadGroups()).groups.length, 8);
   await assert.rejects(noAccess.createGroup({ name: 'mitt_område - se' }), /finns redan/);
   await assert.rejects(noAccess.createGroup({ name: '  ' }), /Ange ett namn/);
+  const raw = mockTransport({ latency: 0 });
+  await assert.rejects(raw.request({ url: '/project-5364/api/v1/v2/groups', method: 'POST', body: { data: { attributes: { name: 'Med mellanslag' } } } }), /groupNameIllegal/, 'som StreamBIM: mellanslag avvisas');
   const { accessFor } = await import('../js/model.js');
   const acc = accessFor({ level: 10, email: 'admin@example.com', groups: (await noAccess.loadGroups()).groups }, settings.access);
   assert.equal(acc.via, 'view', 'den nya gruppen räknas som åtkomstgrupp');

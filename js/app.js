@@ -6,7 +6,7 @@
 import {
   PERMS, PERM_KEYS, GROUP_PERMS, GROUP_PERM_KEYS, CHECKLIST_PERMS, permLabel, allowedFor, permOf, levelName, canEdit, pkey, parsePkey, effective, has, isChanged,
   toggle, changes, changeCount, wfAfter, linkedPrincipals, principals, principalName, userRights, flatMatrix, toCsv,
-  membersOf, toggleMember, memberChanges, memberChangeCount, groupLock, adminProblem, snapshotOf, diffSnapshots, accessFor, isAccessGroup, normName,
+  membersOf, toggleMember, memberChanges, memberChangeCount, groupLock, adminProblem, snapshotOf, diffSnapshots, accessFor, isAccessGroup, normName, cleanGroupName,
 } from './model.js';
 import { createApi, pool } from './api/streambim.js';
 import { liveTransport, errText } from './api/transport.js';
@@ -627,9 +627,10 @@ function newGroupForm() {
     field('Gruppnamn', 'name', { maxlength: 100, autocomplete: 'off' }),
     field('Beskrivning (valfri)', 'description', { maxlength: 300, autocomplete: 'off' }),
     dup ? h('p', { class: 'error small' }, `Det finns redan en grupp med det namnet: ${dup.name}.`) : null,
+    !dup && cleanGroupName(ng.name) && cleanGroupName(ng.name) !== ng.name.trim() ? h('p', { class: 'small' }, 'Sparas som ', h('strong', null, cleanGroupName(ng.name)), ' (StreamBIM tillåter inte mellanslag i gruppnamn).') : null,
     ng.err ? h('p', { class: 'error small' }, ng.err) : null,
     h('p', { class: 'muted small' }, `Gruppen skapas direkt i ${target}, utan granskningssteget. Du blir medlem och gruppadmin, som när man skapar en grupp i StreamBIM. `,
-      'Fler medlemmar och behörigheter lägger du till efteråt. StreamBIM kan visa namnet med @ först.'),
+      'Fler medlemmar och behörigheter lägger du till efteråt. Använd bokstäver, siffror, - och _. StreamBIM visar namnet med @ först.'),
     h('div', { class: 'toolbar' },
       h('button', { type: 'submit', class: 'primary', disabled: ng.busy || !ng.name.trim() || !!dup }, ng.busy ? 'Skapar…' : 'Skapa gruppen'),
       h('button', { type: 'button', class: 'ghost', disabled: ng.busy, onclick: () => { S.newGroup = null; renderGroups(); } }, 'Avbryt')));

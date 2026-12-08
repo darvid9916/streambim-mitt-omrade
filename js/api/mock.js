@@ -12,10 +12,10 @@ const PROJECT = '5364';
 const BASE = `/project-${PROJECT}/api/v1/v2`;
 
 const GROUPS = [
-  ['1', '@Project'], ['2', '@Sweco BIM-samordning'], ['3', '@Byggherre'], ['4', '@Platsledning'],
-  ['5', '@EL - Elbolaget'], ['6', '@VE - Ventab'], ['7', '@Besiktning'],
+  ['1', '@Project'], ['2', '@Sweco_BIM-samordning'], ['3', '@Byggherre'], ['4', '@Platsledning'],
+  ['5', '@EL-Elbolaget'], ['6', '@VE-Ventab'], ['7', '@Besiktning'],
   // Åtkomst till widgeten (settings.access): ger ingen behörighet i StreamBIM.
-  ['8', 'Mitt område – se'], ['9', 'Mitt område – redigera'],
+  ['8', '@Mitt_område_se'], ['9', '@Mitt_område_redigera'],
 ];
 const PEOPLE = [
   ['admin@example.com', 'Alva Admin', 20, ['1', '2']],
@@ -149,6 +149,8 @@ export function mockTransport({ role = 'admin', latency = 120, injectSelf = fals
     if (rest === '/groups' && method === 'POST') {
       const name = String(body?.data?.attributes?.name ?? '').trim();
       if (!name) throw new Error('422 namn saknas');
+      // Som StreamBIM (Test 1, 2026-12-08): mellanslag ger 400 groupNameIllegal, som når widgeten som DataCloneError.
+      if (/\s/.test(name)) throw new DOMException('Failed to execute postMessage (HTTP 400: groupNameIllegal)', 'DataCloneError');
       db.groups.push([String(db.nextGroupId++), name.startsWith('@') ? name : `@${name}`]);
       throw new DOMException('Failed to execute postMessage (HTTP 201)', 'DataCloneError');
     }

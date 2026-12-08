@@ -98,7 +98,7 @@ console.log('model: ok');
 // Åtkomst till widgeten
 {
   const { accessFor, isAccessGroup } = await import('../js/model.js');
-  const cfg = { viewGroup: 'Mitt område – se', editGroup: 'Mitt område – redigera' };
+  const cfg = { viewGroup: 'Mitt_område_se', editGroup: 'Mitt_område_redigera' };
   const groups = [
     { id: '8', name: 'mitt område - se', memberIds: ['Läsa@example.com'] },
     { id: '9', name: 'Mitt  område – Redigera', memberIds: ['red@example.com'] },
@@ -117,8 +117,11 @@ console.log('model: ok');
   assert.equal(ag.view.id, '8'); assert.equal(ag.edit.id, '9');
   assert.ok(isAccessGroup(groups[0], ag) && !isAccessGroup(groups[2], ag));
   // StreamBIM visar gruppnamn med @ först, och understreck i stället för mellanslag är vanligt
-  const { normName } = await import('../js/model.js');
-  for (const n of ['@Mitt område – se', '@Mitt_område_-_se', 'mitt område-se', '@Mittområde—se']) assert.equal(normName(n), normName(cfg.viewGroup), n);
-  assert.notEqual(normName('@Mitt område – redigera'), normName(cfg.viewGroup));
+  const { normName, cleanGroupName } = await import('../js/model.js');
+  for (const n of ['@Mitt område – se', '@Mitt_område_-_se', 'mitt område-se', '@Mittområde—se', '@MITT_OMRÅDE_SE']) assert.equal(normName(n), normName(cfg.viewGroup), n);
+  assert.notEqual(normName('@Mitt_område_redigera'), normName(cfg.viewGroup));
+  assert.equal(cleanGroupName('  Mitt område – se '), 'Mitt_område-se');
+  assert.equal(cleanGroupName('@Ny  grupp'), 'Ny_grupp');
+  assert.equal(cleanGroupName('Mitt_område_se'), 'Mitt_område_se');
 }
 console.log('model: åtkomst ok');

@@ -16,7 +16,7 @@
 //   createGroup({ name, description }) → { group, note }  skapar en grupp, den inloggade blir gruppadmin
 
 import * as J from '../jsonapi.js';
-import { PERM_KEYS, groupLock, parsePkey, normName } from '../model.js';
+import { PERM_KEYS, groupLock, parsePkey, normName, cleanGroupName } from '../model.js';
 import { errText } from './transport.js';
 
 export async function pool(items, n, fn) {
@@ -303,7 +303,7 @@ export function createApi(transport, apiCfg, settings) {
   async function createGroup({ name, description = '' }) {
     const allowed = canWrite('members');
     if (!allowed.ok) throw new Error(allowed.reason);
-    const clean = String(name ?? '').trim();
+    const clean = cleanGroupName(name);
     if (!clean) throw new Error('Ange ett namn på gruppen.');
     const read = async () => J.rows(await get(url('groups'))).map(J.mapGroup);
     const before = await read();
@@ -314,7 +314,8 @@ export function createApi(transport, apiCfg, settings) {
     const known = new Set(before.map((g) => g.id));
     const fresh = (await read()).filter((g) => !known.has(g.id));
     const group = fresh.find((g) => normName(g.name) === normName(clean)) ?? (fresh.length === 1 ? fresh[0] : null);
-    if (!group) throw new Error(`StreamBIM visar ingen ny grupp${callError ? ` (anropet gav: ${callError})` : ''}.`);
+    // Felsvaret (t.ex. 400 groupNameIllegal) kommer inte fram genom makeApiRequest, bara att anropet misslyckades.
+    if (!group) throw new Error(`StreamBIM skapade ingen grupp. Det beror oftast på att namnet innehåller tecken som StreamBIM inte tillåter: använd bokstäver, siffror, - och _${callError ? ` (anropet gav: ${callError})` : ''}.`);
     const notes = callError ? ['kontrollerad genom omläsning'] : [];
     const refresh = async () => {
       const ms = await loadMemberships();
