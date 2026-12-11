@@ -15,7 +15,7 @@ const GROUPS = [
   ['1', '@Project'], ['2', '@Sweco_BIM-samordning'], ['3', '@Byggherre'], ['4', '@Platsledning'],
   ['5', '@EL-Elbolaget'], ['6', '@VE-Ventab'], ['7', '@Besiktning'],
   // Åtkomst till widgeten (settings.access): ger ingen behörighet i StreamBIM.
-  ['8', '@Mitt_område_se'], ['9', '@Mitt_område_redigera'],
+  ['8', '@Arbetsflöde_Admin_se'], ['9', '@Arbetsflöde_Admin_redigera'],
 ];
 const PEOPLE = [
   ['admin@example.com', 'Alva Admin', 20, ['1', '2']],

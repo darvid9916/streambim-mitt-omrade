@@ -1,4 +1,4 @@
-// Arbetsflöde-admin – StreamBIM-widget. UI:t. Pratar bara med API-lagret (api/streambim.js) och datamodellen (model.js).
+// Arbetsflöde Admin – StreamBIM-widget. UI:t. Pratar bara med API-lagret (api/streambim.js) och datamodellen (model.js).
 //
 // Två sorters behörigheter, som i StreamBIM:s egen datamodell, och de hålls isär i gränssnittet:
 //   Gruppbehörigheter (Allmän, Tilldela, Ansvarig, Kommentera, Stänga, Prioritet, Kostnad) → bara grupper. Fliken Gruppbehörigheter.
@@ -195,7 +195,7 @@ function renderNoAccess() {
   document.querySelector('main').hidden = true;
   const a = S.settings.access ?? {};
   notice([
-    h('p', null, h('strong', null, 'Du har inte åtkomst till Mitt område. '), S.level == null
+    h('p', null, h('strong', null, 'Du har inte åtkomst till Arbetsflöde Admin. '), S.level == null
       ? 'Din roll i projektet kunde inte läsas, och du är inte med i någon av widgetens åtkomstgrupper.'
       : `Widgeten är till för projektadmin, och du är ${levelName(S.level).toLowerCase()} i projektet.`),
     a.viewGroup || a.editGroup ? h('p', null, 'En projektadmin kan ge dig åtkomst genom att lägga till dig i gruppen ',
@@ -562,8 +562,8 @@ function renderGroups() {
           h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: 5, class: 'muted' }, 'Inga medlemmar.')))),
         addSel ? h('div', { class: 'toolbar' }, addSel) : null,
         accessKind ? h('p', { class: 'small' }, accessKind === 'edit'
-          ? 'Medlemmarna får öppna Mitt område och ändra behörigheter i arbetsflöden och checklistor. '
-          : 'Medlemmarna får öppna Mitt område och se allt, men inte ändra något. ',
+          ? 'Medlemmarna får öppna Arbetsflöde Admin och ändra behörigheter i arbetsflöden och checklistor. '
+          : 'Medlemmarna får öppna Arbetsflöde Admin och se allt, men inte ändra något. ',
           'Gruppen styr bara widgeten och ger ingen behörighet i StreamBIM. Projektadmin har alltid full åtkomst.') : [
           h('p', { class: 'small' }, h('span', { class: 'tag g' }, 'Gruppbehörigheter'), ' ', inFlows.length
             ? inFlows.map(([wf, ps]) => h('span', { class: 'chip' }, `${wf.name}: ${ps.map((p) => p.short).join(' ')}`)) : 'inga'),
@@ -581,10 +581,10 @@ function renderGroups() {
   };
   const create = canCreateGroups();
   const createAccess = (kind) => openNewGroup(kind === 'edit' ? a.editGroup : a.viewGroup,
-    kind === 'edit' ? 'Ger åtkomst till widgeten Mitt område: se och redigera behörigheter.' : 'Ger åtkomst till widgeten Mitt område: se (skrivskyddat).');
+    kind === 'edit' ? 'Ger åtkomst till widgeten Arbetsflöde Admin: se och redigera behörigheter.' : 'Ger åtkomst till widgeten Arbetsflöde Admin: se (skrivskyddat).');
   const missing = [['edit', a.editGroup], ['view', a.viewGroup]].filter(([k, n]) => n && !ag[k]);
   const accessPanel = S.access?.admin ? h('div', { class: 'scope' },
-    h('div', null, h('strong', null, 'Åtkomst till Mitt område. '), 'Projektadmin och högre har alltid full åtkomst. Andra släpps in om de är med i någon av de här grupperna:'),
+    h('div', null, h('strong', null, 'Åtkomst till Arbetsflöde Admin. '), 'Projektadmin och högre har alltid full åtkomst. Andra släpps in om de är med i någon av de här grupperna:'),
     h('ul', { class: 'small' }, status('edit', a.editGroup), status('view', a.viewGroup)),
     missing.length ? (create.ok
       ? h('div', { class: 'toolbar' }, missing.map(([k, n]) => h('button', { type: 'button', class: 'small', onclick: () => createAccess(k) }, `Skapa ${n}`)))

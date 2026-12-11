@@ -1,4 +1,4 @@
-// Datamodell för Arbetsflöde-admin. Rena funktioner utan DOM och utan API, så att de kan testas med node.
+// Datamodell för Arbetsflöde Admin. Rena funktioner utan DOM och utan API, så att de kan testas med node.
 //
 // Arbetsflöde: { id, name, description, type, defaultAssignee, permissions: { [perm]: principalKey[] }, topics }
 // Grupp:       { id, name, memberIds: email[] }

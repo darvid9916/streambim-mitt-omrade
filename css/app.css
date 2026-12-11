@@ -1,4 +1,4 @@
-/* Arbetsflöde-admin. Mörkt tema i StreamBIM:s smala panel, ljust i helskärm (≥ 720 px), som Filter-widgeten. */
+/* Arbetsflöde Admin. Mörkt tema i StreamBIM:s smala panel, ljust i helskärm (≥ 720 px), som Filter-widgeten. */
 :root {
   --bg: #232427; --fg: #eceef1; --muted: rgba(255,255,255,.62); --line: rgba(255,255,255,.14);
   --panel: rgba(255,255,255,.05); --accent: #3d8bfd; --accent-fg: #fff;

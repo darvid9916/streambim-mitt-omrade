@@ -137,12 +137,12 @@ assert.equal((await api.setMember(el, 'el2@example.com', true)).note, 'redan med
   await noAccess.init();
   const before = (await noAccess.loadGroups()).groups;
   assert.equal(before.length, 7, 'utan åtkomstgrupper');
-  const { group, note } = await noAccess.createGroup({ name: 'Mitt område – se', description: 'test' });
-  assert.equal(group.name, '@Mitt_område-se', 'mellanslag blir understreck, mocken sätter @ först');
+  const { group, note } = await noAccess.createGroup({ name: 'Arbetsflöde Admin – se', description: 'test' });
+  assert.equal(group.name, '@Arbetsflöde_Admin-se', 'mellanslag blir understreck, mocken sätter @ först');
   assert.deepEqual(group.adminIds, ['admin@example.com']);
   assert.equal(note, 'kontrollerad genom omläsning');
   assert.equal((await noAccess.loadGroups()).groups.length, 8);
-  await assert.rejects(noAccess.createGroup({ name: 'mitt_område - se' }), /finns redan/);
+  await assert.rejects(noAccess.createGroup({ name: 'arbetsflöde_admin - se' }), /finns redan/);
   await assert.rejects(noAccess.createGroup({ name: '  ' }), /Ange ett namn/);
   const raw = mockTransport({ latency: 0 });
   await assert.rejects(raw.request({ url: '/project-5364/api/v1/v2/groups', method: 'POST', body: { data: { attributes: { name: 'Med mellanslag' } } } }), /groupNameIllegal/, 'som StreamBIM: mellanslag avvisas');

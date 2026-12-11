@@ -2,7 +2,7 @@
   "name": "arbetsflode-admin",
   "version": "2026.12.1",
   "private": true,
-  "description": "Arbetsflöde-admin – StreamBIM-widget för överblick och behörigheter i projektets arbetsflöden",
+  "description": "Arbetsflöde Admin – StreamBIM-widget för överblick och behörigheter i projektets arbetsflöden",
   "type": "module",
   "repository": "github:darvid9916/streambim-mitt-omrade",
   "homepage": "https://darvid9916.github.io/streambim-mitt-omrade/",
